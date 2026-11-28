@@ -6,29 +6,31 @@
 
 **Un Word à lire ? Un mot : Linux !**
 
-**LECTEUR WORD — Lisez et convertissez vos DOCX, sans suite bureautique.**
+**Lisez. Copiez. Convertissez.**
 
-[Français](#français) · [English](#english) · [Lecteur Word 1.0.0-rc.1](https://github.com/LeSireDeGrave/Lecteur-Word/releases/tag/v1.0.0-rc.1)
+[Français](#français) · [English](#english) · [Télécharger / Download 2.0.0-rc.1](https://github.com/LeSireDeGrave/Lecteur-Word/releases/tag/v2.0.0-rc.1) · [V1](https://github.com/LeSireDeGrave/Lecteur-Word/releases/tag/v1.0.0-rc.1)
 
 </div>
 
 ## Français
 
-Lecteur Word ouvre les DOCX en lecture seule avec son moteur documentaire natif sous Linux. Il exporte en PDF, ODT, EPUB 3 et NOVA v27, et propose vingt langues, des thèmes personnalisables, l’adaptation des couleurs de lecture et des extensions communautaires. Le convertisseur CLI autonome expose le contrat JSON v1.
+Lecteur Word ouvre les DOC Word 97–2003 et les DOCX en lecture seule sous Linux, sans suite bureautique. Sélectionnez plusieurs passages disjoints et copiez-les en texte ou avec mise en forme selon le document et l’application de destination. L’interface graphique propose vingt langues, des thèmes personnalisables et des extensions communautaires. Le lecteur et le CLI autonome exportent en PDF, ODT, EPUB 3, NOVA v27 et Markdown. Le code original est sous licence [MIT](LICENSE).
 
-[Installation Linux](docs/distribution-linux.md) · [Guide utilisateur](docs/guide-utilisateur.fr.md) · [CLI](docs/lecteur-word-cli.md) · [Catalogue des extensions](https://github.com/LeSireDeGrave/Lecteur-Word-Extensions) · [Sécurité et confidentialité](SECURITY.md)
+La préversion **2.0.0-rc.1** est disponible pour Linux x86-64 en AppImage, DEB, RPM et archives TAR.GZ pour l’interface graphique et le CLI. La pagination dépend du profil du fichier et des polices disponibles. Le précontrôle signale les adaptations et les refus. Les limites incluent les WMF sans cadrage exploitable, certaines formes OfficeArt flottantes et les glyphes historiques non résolus. EPUB et Markdown s’adaptent au support de lecture. La parité exacte entre Windows et Linux reste non qualifiée. Certains libellés peuvent s’afficher dans la langue de référence lorsque la traduction manque.
+
+[Installation Linux](docs/installation-linux.md) · [Guide utilisateur](docs/guide-utilisateur.fr.md) · [CLI](docs/lecteur-word-cli.md) · [Catalogue des extensions](https://github.com/LeSireDeGrave/Lecteur-Word-Extensions) · [Sécurité et confidentialité](SECURITY.md)
 
 ## English
 
-Lecteur Word is a native Linux DOCX reader. It opens documents in read-only mode and exports PDF for sharing and printing, ODT for editing, EPUB 3 for reading and publishing, and NOVA v27 for editing in OpusNova. It includes twenty languages, customizable themes, adaptive reading colors and community extensions. The standalone CLI implements JSON contract v1.
+Lecteur Word opens Word 97–2003 DOC and DOCX files in read-only mode on Linux without an office suite. Select and copy separate passages in plain or formatted text, depending on the document and destination application. The graphical reader offers twenty languages, customizable themes and community extensions. Both the reader and the standalone CLI export PDF, ODT, EPUB 3, NOVA v27 and Markdown. The original code is licensed under [MIT](LICENSE).
 
-Version 1.0.0-rc.1 is a prerelease for Linux x86-64. Pagination and conversion cover tested document profiles. Layout may differ from Microsoft Word and conversion reports adaptations. DOCX is an input format. Original code and documentation use [MIT](LICENSE). Official graphics follow [BRANDING.md](BRANDING.md). Third-party notices are shipped with each distribution.
+Version **2.0.0-rc.1** is a Linux x86-64 prerelease. The downloads include AppImage, DEB, RPM and separate graphical and CLI TAR.GZ archives. Pagination depends on the file profile and available fonts. Preflight reports adaptations and refusals, including cases involving WMF without usable bounds, unsupported floating OfficeArt and unresolved legacy glyphs. EPUB and Markdown reflow to suit the reading medium. Exact Windows and Linux parity remains unverified. Some labels may fall back to source text when a translation is unavailable.
 
-[Download](https://github.com/LeSireDeGrave/Lecteur-Word/releases/tag/v1.0.0-rc.1) · [User guide](docs/user-guide.en.md) · [Extensions](https://github.com/LeSireDeGrave/Lecteur-Word-Extensions) · [Security and privacy](SECURITY.md)
+[Download](https://github.com/LeSireDeGrave/Lecteur-Word/releases/tag/v2.0.0-rc.1) · [User guide](docs/user-guide.en.md) · [Extensions](https://github.com/LeSireDeGrave/Lecteur-Word-Extensions) · [Security and privacy](SECURITY.md)
 
 ## Lire et convertir vos documents
 
-**DOCX → PDF / ODT / EPUB 3 / NOVA**
+**DOC et DOCX → PDF / ODT / EPUB 3 / NOVA / Markdown**
 
 | Format | Pour quoi faire |
 |---|---|
@@ -36,6 +38,7 @@ Version 1.0.0-rc.1 is a prerelease for Linux x86-64. Pagination and conversion c
 | ODT | Modifier librement dans un traitement de texte compatible OpenDocument |
 | EPUB 3 | Lire sur une liseuse et publier |
 | NOVA | Écrire dans OpusNova, avec le schéma natif v27 |
+| Markdown | Conserver le contenu et la structure, avec un diagnostic pour les adaptations de mise en forme |
 
 La commande **Couleur du texte de lecture** règle le contraste à chaud dans les vues de lecture. L’adaptation automatique est active par défaut. Les couleurs de conversion restent celles du document.
 
@@ -51,32 +54,32 @@ La référence est conservée sans conversion, en **1672 × 941 pixels**. Son [e
 
 ## Ce qui est disponible
 
-| Composant | État réel du prototype |
+| Composant | Profil pris en charge |
 |---|---|
 | **Inspection DOCX** | Contrôles ZIP/OPC/XML, inventaire structuré avec provenance, diagnostics, manifeste JSON v1 et SHA-256 des médias. |
-| **Lecture** | Un DOCX dont les pages sont qualifiées ouvre en Page simple, avec Double page accessible dès l’ouverture. Le moteur couvre un profil expérimental de paragraphes latins, listes, tabulations, tableaux et images. Hors profil, le lecteur affiche un diagnostic et propose la lecture continue sur choix explicite si le contenu est lisible. Dans l’arbre de développement V2, le lecteur reconnaît aussi les DOC Word 97–2003. Leur restitution dépend du profil binaire et des diagnostics affichés. |
+| **Lecture** | Le moteur compose les pages des DOC et DOCX qui entrent dans les profils pris en charge. Hors profil, les diagnostics indiquent les limites et le lecteur propose la lecture continue lorsque le contenu est lisible. |
 | **Polices du document** | Familles Linux réellement chargées, thèmes latins, héritage et substitutions tracées ; fontes TTF incorporées dans un périmètre vérifié. Détails dans [la matrice typographique](docs/polices-et-typographie.md). |
 | **Interface Avalonia** | Cinq choix intégrés et thèmes communautaires, vingt langues, sommaire et signets dans le flux simplifié, recherche, diagnostics regroupés avec rapport détaillé. Pages/miniatures et zoom pour le profil composé. Aucun menu classique. |
 | **Version / À propos** | Version sémantique, heure UTC et locale, commit réel et état local détectables au build, cible et runtime ; informations embarquées et copiables sans Git à l’exécution. Conversions et licence MIT visibles. Texte de la licence, détails techniques et notices tierces accessibles dans des sections repliées. |
 | **Protection des sources** | Ouverture en lecture seule, budgets de ressources, annulation, aucune macro/OLE exécutée ni ressource externe chargée. |
-| **PDF** | Export limité au profil simple latin, issu de la composition interne, avec police embarquée. Contrôles par des lecteurs PDF indépendants sur fixtures synthétiques. |
-| **ODT** | Export de paragraphes simples en ODF 1.3 éditable ; schémas et réouverture de référence vérifiés sur le profil testé. |
-| **EPUB3** | Export simple reflowable ; structure et conservation du texte testées, validation EPUBCheck avec les règles EPUB 3.3. |
-| **Contrat OpusNova** | Protocole local versionné et sonde Rust de recette. L'import `.nova` reste non implémenté et `importReady` reste `false`. |
+| **PDF** | Export des pages composées par le moteur, avec polices embarquées dans le profil pris en charge. |
+| **ODT** | Export éditable en ODF 1.3, avec diagnostic pour les adaptations de structure ou de mise en forme. |
+| **EPUB 3** | Export redistribuable, avec diagnostic pour les adaptations de pagination et de présentation. |
+| **Contrat OpusNova** | Export de projets NOVA v27. Le protocole d’inspection reste local et versionné. |
 
-Les exporteurs restent soumis au précontrôle du profil simple, sans extension liée à la lecture simplifiée. Les propriétés essentielles non mappées bloquent l'export. Le compteur correspond uniquement aux **pages calculées du profil composé**. Le mode simplifié affiche « Sans pages ».
+Le précontrôle vérifie chaque sortie. Les propriétés essentielles non mappées bloquent l’export lorsque le profil l’exige. Le compteur correspond aux **pages calculées du profil composé**. Le mode simplifié affiche « Sans pages ».
 
-La [pagination expérimentale](docs/pagination-experimentale.md) conserve le texte et ses provenances. Polices demandées utilisées lorsqu’elles sont disponibles et exploitables, substitutions explicites, alignements, interlignes, paragraphes solidaires et veuves/orphelines sont qualifiés sur un périmètre limité. Miniatures et ajustement à la largeur utilisent les pages réellement calculées. Le PDF simple garde sa pagination antérieure, distincte du nouvel aperçu ; aucun export complexe n’est ajouté.
+La [pagination expérimentale](docs/pagination-experimentale.md) conserve le texte et ses provenances. Polices, substitutions, alignements, interlignes et contraintes de paragraphes suivent le profil pris en charge. Les miniatures et l’ajustement à la largeur utilisent les pages réellement calculées.
 
 Les numéros des notes sont des repères de lecture, attribués après vérification de la correspondance entre appel et contenu. Ils ne prétendent pas reproduire les redémarrages ou formats Word. En l’absence de valeur enregistrée d’un champ, aucune valeur n’est fabriquée. Le texte original, les instructions et les provenances restent dans l’inventaire et les diagnostics détaillés.
 
 La note s’ouvre dans un espace réservé à droite ou en bas selon la largeur disponible. Fermeture, Échap et retour à l’appel sont accessibles au clavier. Les diagnostics commencent par une synthèse utilisateur ; les informations XML restent accessibles à la demande.
 
-## Limites actuelles et suite prévue
+## Limites de compatibilité
 
 La [composition étendue](docs/composition-listes-tableaux-images.md) conserve tableaux à grille, fusions compatibles, lignes entières et en-têtes répétés. [LAYOUT-001C](docs/compatibilite-pagination.md) ajoute justification simple, espacement contextuel, marques de paragraphe, liens textuels, AutoFit mesuré, styles généraux de tableaux et JPEG baseline intégrés avec orientation EXIF contrôlée. AutoFit complexe, styles conditionnels, tableaux imbriqués, partage interne des lignes, habillage des flotteurs, colonnes multiples, placement des notes et recalcul des champs restent non qualifiés. Les corps de commentaires et objets spécialisés restent inventoriés ; les éléments non représentés portent des repères. Les listes et styles sont partiellement interprétés ; substitution de polices possible. Les PNG à palette, JPEG progressifs/CMYK et autres formats hors profil ne sont pas décodés.
 
-Restent à qualifier ou implémenter : navigation précise à l’intérieur des tableaux longs, impression, comparaison visuelle Word, lecteur d’écran et DPI physiques multiples, associations de fichiers et Native AOT. Aucune conformité Word, PDF/A ou PDF/UA n'est annoncée.
+La navigation à l’intérieur des tableaux longs, l’impression, la comparaison visuelle avec Word, le lecteur d’écran et les DPI physiques multiples restent partiellement qualifiés. Les profils documentaires ci-dessus délimitent la compatibilité offerte par cette préversion.
 
 Le dossier local **`exemples/` est entièrement exclu de Git**, sous-dossiers compris. Il peut recevoir vos documents de travail. Le lecteur ouvre les DOCX en lecture seule ; la modification du texte nécessite un éditeur externe.
 
@@ -156,4 +159,4 @@ Les sources des tests, les témoins et les outils de recette sont conservés dan
 
 **Les développements originaux de Lecteur Word sont sous licence MIT.** Le texte de la licence figure dans [LICENSE](LICENSE). Les dépendances et polices gardent leurs propres notices. Le logo, la maquette et leurs déclinaisons sont exclus de MIT et suivent les [conditions d’utilisation de l’identité graphique](BRANDING.md). [Contribuer](CONTRIBUTING.md) · [Provenance](docs/provenance.md)
 
-Le raccordement au dépôt privé prépare la revue du premier commit. Il n'autorise ni commit, ni push, ni publication de données personnelles, de corpus, de binaires générés ou de résultats de tests.
+Les versions officielles et leurs empreintes sont disponibles dans les [releases GitHub](https://github.com/LeSireDeGrave/Lecteur-Word/releases).
