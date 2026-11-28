@@ -12,7 +12,7 @@ internal enum PublicationRepresentation { Native, Compatible, Presentation, Resi
 internal sealed record PublicationContent(SemanticKind Kind,SourceLocation Source,PublicationRepresentation Representation);
 internal sealed record PublicationRequest(ExportFormat Format,int? FirstPage=null,int? LastPage=null,bool UseCoverImage=false,
     int PdfImageQuality=101,bool IncludePdfProvenance=false,PublicationCover? Cover=null,
-    PublicationPolicy Policy=PublicationPolicy.Compatible);
+    PublicationPolicy Policy=PublicationPolicy.Compatible,bool MarkdownTextOnly=false,bool MarkdownYaml=false);
 internal sealed class PublicationCover
 {
     internal const int MaxBytes=8*1024*1024;
@@ -92,11 +92,14 @@ internal sealed class PublicationSource(InspectionResult inspection,PageComposit
 internal static class Publications
 {
     internal sealed record Prepared(PublicationSource Source,PublicationRequest Request,PublicationPlan Plan,
-        StructuredPublication.Package? Package);
+        StructuredPublication.Package? Package)
+    {
+        internal MarkdownPublication.Package? Markdown {get;init;}
+    }
 
     internal static string Extension(ExportFormat format)=>format switch
     {
-        ExportFormat.Pdf=>"pdf",ExportFormat.Odt=>"odt",ExportFormat.Epub3=>"epub",ExportFormat.Nova=>"nova",
+        ExportFormat.Pdf=>"pdf",ExportFormat.Odt=>"odt",ExportFormat.Epub3=>"epub",ExportFormat.Nova=>"nova",ExportFormat.Markdown=>"md",
         _=>throw new ArgumentOutOfRangeException(nameof(format))
     };
 
@@ -106,6 +109,11 @@ internal static class Publications
     internal static Prepared PrepareWrite(PublicationSource source,PublicationRequest request,CancellationToken token)
     {
         if(Invalid(source,request,token) is {} invalid)return new(source,request,invalid,null);
+        if(request.Format==ExportFormat.Markdown)
+        {
+            var markdown=StructuredPublication.CompileMarkdown(source,request,token);
+            return new(source,request,markdown.Plan,null){Markdown=markdown};
+        }
         var package=request.Format==ExportFormat.Pdf?null:StructuredPublication.Compile(source,request,token);
         return new(source,request,package?.Plan??PdfPublication.Prepare(source,request,token),package);
     }
@@ -115,6 +123,9 @@ internal static class Publications
         token.ThrowIfCancellationRequested();
         if(!source.Inspection.Manifest.InspectionComplete||source.Semantic?.SnapshotId!=source.SourceHash)
             return Blocked("EXPORT_SOURCE_UNAVAILABLE","Le modèle de publication du document est indisponible.");
+        if(source.Inspection.Manifest.Format=="legacyDoc" &&
+            source.Inspection.Manifest.Diagnostics.FirstOrDefault(d=>d.Code=="DOC_BINARY_UNMAPPED") is {} omitted)
+            return Blocked("EXPORT_DOC_BINARY_UNMAPPED",omitted.Message);
         if(request.Format!=ExportFormat.Pdf&&(request.FirstPage is not null||request.LastPage is not null))
             return Blocked("EXPORT_RANGE_FORMAT","La sélection de feuilles est réservée au PDF.");
         if(request.Format!=ExportFormat.Pdf&&(request.PdfImageQuality!=101||request.IncludePdfProvenance)||
@@ -122,6 +133,8 @@ internal static class Publications
             return Blocked("EXPORT_PDF_OPTIONS","Les options de qualité et de provenance demandées sont hors profil.");
         if((request.UseCoverImage||request.Cover is not null)&&request.Format!=ExportFormat.Epub3)
             return Blocked("EXPORT_COVER_FORMAT","Le choix d’une couverture est réservé à l’EPUB.");
+        if(request.Format!=ExportFormat.Markdown&&(request.MarkdownTextOnly||request.MarkdownYaml))
+            return Blocked("EXPORT_MARKDOWN_OPTIONS","Les options Markdown sont réservées au format Markdown.");
         if(!Enum.IsDefined(request.Format)||!Enum.IsDefined(request.Policy))
             return Blocked("EXPORT_FORMAT_UNSUPPORTED","Format ou politique de publication inconnus.");
         return null;
@@ -159,6 +172,8 @@ internal static class Publications
         var original=target.Exists?(target.Length,target.LastWriteTimeUtc,target.CreationTimeUtc):((long,DateTime,DateTime)?)null;
         string stage=Path.Combine(directory,".lecteur-export-"+Guid.NewGuid().ToString("N")+".tmp");
         var budget=new ExportBudget(source.Inspection.Manifest.Budgets,token);
+        if(prepared.Markdown is {} markdown)
+            return MarkdownPublication.Write(markdown,path,stage,original,budget,progress,token);
         try
         {
             if(request.Format==ExportFormat.Pdf)PdfPublication.Write(stage,source,request,budget,progress,token);

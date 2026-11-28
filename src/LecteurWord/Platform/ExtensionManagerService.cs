@@ -71,6 +71,8 @@ internal sealed class ExtensionManagerService
     {
         ExtensionPackage.Require(!enabled || ExtensionPackage.IsCompatible(item.Manifest,readerVersion), "Extension incompatible.");
         if (!enabled) return item with { Enabled = false };
+        if (!SupportsExecution(item.Manifest))
+            throw new PlatformNotSupportedException("Confinement du processus d’extension indisponible.");
         var installed = List().Items;
         ExtensionPackage.Require(DependenciesAvailable(item, installed), "Dépendances absentes, incompatibles ou désactivées.");
         if (enabled && item.Package.Theme is not null)
@@ -114,6 +116,9 @@ internal sealed class ExtensionManagerService
         IsActive(item) && (item.Manifest.Dependencies is not { Length: > 0 } ||
             DependenciesAvailable(item, installed ?? List().Items));
 
+    internal static bool SupportsExecution(ExtensionManifest manifest) =>
+        manifest.Features is not [ExtensionPackage.ReadingFeature] || ReadingWorkerIsolation.IsSupported;
+
     internal bool DependenciesAvailable(InstalledExtension item, IReadOnlyList<InstalledExtension> installed)
     {
         if (item.Manifest.Dependencies is not { Length: > 0 }) return true;
@@ -141,7 +146,8 @@ internal sealed class ExtensionManagerService
     }
 
     bool IsActive(InstalledExtension item) =>
-        item.Enabled && !item.Quarantined && ExtensionPackage.IsCompatible(item.Manifest, readerVersion);
+        item.Enabled && !item.Quarantined && ExtensionPackage.IsCompatible(item.Manifest, readerVersion)
+        && SupportsExecution(item.Manifest);
 
     InstalledExtension Change(string id, Func<InstalledExtension, InstalledExtension> change)
     {

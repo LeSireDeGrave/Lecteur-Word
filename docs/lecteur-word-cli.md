@@ -1,6 +1,6 @@
 # Lecteur Word CLI
 
-`lecteur-word-cli` publie un DOCX en PDF, ODT, EPUB 3 ou NOVA. Il réutilise le modèle inspecté, la composition et les exporteurs de Lecteur Word. Il fonctionne en terminal ou comme sous-processus, sans serveur graphique ni suite bureautique.
+`lecteur-word-cli` convertit les DOCX et les DOC Word 97–2003 pris en charge en PDF, ODT, EPUB 3, NOVA ou Markdown. Il réutilise le modèle inspecté, la composition et les exporteurs de Lecteur Word. Il fonctionne en terminal ou comme sous-processus, sans serveur graphique ni suite bureautique.
 
 ## Construire et lancer
 
@@ -17,8 +17,8 @@ Pour une distribution avec le runtime .NET 10 installé, utiliser l’exécutabl
 
 | Option | Effet |
 |---|---|
-| `--source` / `--output` | Chemins de lecture et d’écriture. Le contenu DOCX est reconnu par inspection, y compris si son nom est sans extension. Le dossier de destination doit exister. |
-| `--format` | `pdf`, `odt`, `epub3` ou `nova`. Extensions de sortie respectives `.pdf`, `.odt`, `.epub` et `.nova`. |
+| `--source` / `--output` | Chemins de lecture et d’écriture. Le format DOC ou DOCX est reconnu par inspection, y compris si son nom est sans extension. Le dossier de destination doit exister. |
+| `--format` | `pdf`, `odt`, `epub3`, `nova` ou `markdown`. Extensions de sortie respectives `.pdf`, `.odt`, `.epub`, `.nova` et `.md`. |
 | `--nova-version 27` | Exige la version du paquet NOVA attendue. Cette option s’applique au format `nova`. |
 | `--policy compatible` | Politique par défaut. Les adaptations autorisées et les réserves apparaissent dans le résultat. |
 | `--policy complete` | Exige le profil de conservation intégrale du moteur. Une réserve bloquante empêche l’écriture. Pour le PDF, les glyphes de remplacement, l’historique éditorial absent ou les cibles de liens indisponibles empêchent aussi l’écriture. |
@@ -28,12 +28,14 @@ Pour une distribution avec le runtime .NET 10 installé, utiliser l’exécutabl
 | `--pdf-provenance` | Joint au PDF la provenance des glyphes remplacés. |
 | `--cover <file>` | Sélectionne un PNG ou un JPEG compatible pour la couverture EPUB. |
 | `--cover-first-image` | Utilise la première illustration compatible comme couverture EPUB. |
+| `--markdown-text-only` | Produit le texte structuré avec un diagnostic pour les illustrations omises. |
+| `--markdown-yaml` | Ajoute un en-tête YAML aux métadonnées reconnues. |
 
 ## Contrat de sous-processus v1
 
 Interroger `capabilities` avant d’épingler la version d’intégration. L’appel de conversion accepte `--contract-version 1` et refuse une version inconnue. Transmettre chaque argument séparément au processus et lire la sortie standard au fil de l’eau. Les événements sont des objets JSON UTF-8, à raison d’un objet par ligne. L’enveloppe contient toujours `protocol: "lecteur-word-convert"`, `contractVersion: 1`, `eventType` et `payload`.
 
-- `capabilities` fournit `applicationVersion`, `engineVersion`, les formats, les politiques, la version NOVA par défaut `novaVersion` et les versions prises en charge `novaVersions`. L’objet `build` reprend l’identité affichée dans À propos, dont le commit de compilation, la présence de changements locaux et la version de l’API d’extensions. Les valeurs indisponibles sont indiquées par `null`.
+- `capabilities` fournit `applicationVersion`, `engineVersion`, `sourceFormats`, les formats de sortie, les politiques, la version NOVA par défaut `novaVersion` et les versions prises en charge `novaVersions`. L’objet `build` reprend l’identité affichée dans À propos, dont le commit de compilation, la présence de changements locaux et la version de l’API d’extensions. Les valeurs indisponibles sont indiquées par `null`.
 - `progress` indique `phase`, `completed` et `total`. Les compteurs sont propres à la phase. Le nombre de phases et d’événements peut évoluer.
 - `preflight` transmet `allowed`, `status`, `profile`, `issues` et `reservations` après analyse et avant écriture. Une conversion en politique intégrale s’arrête si la conservation exige de refuser une réserve.
 - `result` termine une conversion. Il contient `exitCode`, `code` et `status`. Après réussite, il contient aussi `output`, le profil `profile`, `sourceSha256`, le nombre de feuilles du modèle source `pages`, les `issues`, les `reservations` et les `inspectionDiagnostics`. Une issue porte un code, un message, un indicateur `blocksExport` et, si disponible, une provenance `source.partUri` et `source.path`. Les échecs peuvent fournir `option` ou `details`, ainsi que les diagnostics calculés avant l’arrêt.
@@ -49,7 +51,11 @@ Une conversion est réussie après un événement `result` dont `exitCode` vaut 
 | 74 | Problème d’accès ou d’écriture, y compris destination occupée. |
 | 130 | Annulation coopérative avant publication. |
 
-Sur Linux, envoyer `SIGINT` ou `SIGTERM` pour annuler. Sur Windows, utiliser l’interruption de console. Attendre la sortie du processus et son résultat. Le moteur écrit d’abord un fichier temporaire dans le dossier de destination, relit ce fichier puis publie par renommage. Il conserve l’original DOCX et supprime le temporaire sur les échecs et annulations gérés. Une terminaison forcée par le système peut laisser un temporaire `.lecteur-export-*.tmp`. Après le renommage final, une conversion terminée reste une réussite.
+Sur Linux, envoyer `SIGINT` ou `SIGTERM` pour annuler. Sur Windows, utiliser l’interruption de console. Attendre la sortie du processus et son résultat. Le moteur écrit d’abord un fichier temporaire dans le dossier de destination, relit ce fichier puis publie par renommage. Il conserve l’original et supprime le temporaire sur les échecs et annulations gérés. Une terminaison forcée par le système peut laisser un temporaire `.lecteur-export-*.tmp`. Après le renommage final, une conversion terminée reste une réussite.
+
+Les illustrations Markdown du profil `markdown-gfm-v1` sont placées dans un dossier voisin avec des liens relatifs. Le résultat indique ce dossier dans `resources` s’il contient des fichiers. Un dossier de ressources déjà présent est protégé, y compris avec `--overwrite`.
+
+Markdown conserve le contenu et la structure selon le profil CommonMark et GFM. Les tableaux dont l’apparence est adaptée émettent la réserve `EXPORT_MARKDOWN_TABLE_APPEARANCE`. Le mode compatible écrit la sortie avec ce diagnostic. Le mode complet refuse cette adaptation avant toute écriture.
 
 ## Représentations compatibles
 

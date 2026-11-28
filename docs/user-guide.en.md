@@ -48,7 +48,7 @@ Use the **underlined A** next to the theme controls to set the **Reading text co
 
 ## Export
 
-**DOCX → PDF / ODT / EPUB 3 / NOVA**
+**DOC and DOCX → PDF / ODT / EPUB 3 / NOVA / Markdown**
 
 Open **Export**, choose a format and a destination, then review the preflight. Reported limitations describe conversions, presentation changes and preservation limits. Replacing an existing file requires confirmation.
 
@@ -60,8 +60,11 @@ Compatible conversion is selected each time the export window opens. **Advanced 
 | ODT | Edit freely in an OpenDocument-compatible word processor. |
 | EPUB 3 | Reflowable edition for an e-reader, with an optional cover |
 | NOVA | Editable OpusNova project in native format 27 |
+| Markdown | Preserve text, links and structure, including tables. Preflight reports formatting limitations such as omitted table colors and borders. |
 
 Microsoft Word layout depends on the fonts and features used by each document. The reader offers views and exports within its supported profile and reports adaptations or refusals. **Document properties** lists requested, selected, missing and substituted fonts. The substitution tool helps inspect certain historical glyphs. Different fonts or font versions can affect line and page breaks.
+
+Unresolved historical glyphs retain their source values and receive a diagnostic. WMF images without usable coordinate bounds and floating OfficeArt shapes outside the supported profile can block exports that require their rendition. Preflight identifies the affected elements. EPUB and Markdown adapt to the reading medium. NOVA preserves an editable structure and reports properties it adapts or omits.
 
 ## Session recovery and issue reporting
 
@@ -83,4 +86,4 @@ Extract the separate CLI archive. Keep the executable and its libraries together
   --source 'Revised chapter.docx' --output 'Revised chapter.nova'
 ```
 
-CLI formats are `pdf`, `odt`, `epub3` and `nova`. JSON events report progress, preflight and the final result. Exit status 0 means the output was published. Statuses 64, 65, 70, 74 and 130 mean invalid usage, rejected input or profile, internal error, I/O error and cancellation. Pass `--overwrite` to allow replacement and press **Ctrl+C** to cancel. Third-party applications can configure an absolute executable path and query `capabilities` before calling the converter.
+CLI formats are `pdf`, `odt`, `epub3`, `nova` and `markdown`. JSON events report progress, preflight and the final result. Exit status 0 means the output was published. Statuses 64, 65, 70, 74 and 130 mean invalid usage, rejected input or profile, internal error, I/O error and cancellation. Pass `--overwrite` to allow replacement and press **Ctrl+C** to cancel. Third-party applications can configure an absolute executable path and query `capabilities` before calling the converter.

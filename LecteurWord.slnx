@@ -6,8 +6,4 @@
     <Project Path="src/LecteurWord/LecteurWord.csproj" />
     <Project Path="src/LecteurWord.Cli/LecteurWord.Cli.csproj" />
   </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/DocxCore.Targeted/DocxCore.Targeted.csproj" />
-    <Project Path="tests/Viewer.Targeted/Viewer.Targeted.csproj" />
-  </Folder>
 </Solution>

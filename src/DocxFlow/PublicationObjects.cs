@@ -1,13 +1,52 @@
 using System.Security.Cryptography;
+using System.Xml;
+using System.Xml.Linq;
 using SkiaSharp;
 
 namespace LecteurWord.Flow;
 
 public static partial class Composer
 {
+    internal static InlineImage? PublicationGroupVector(InlineImage image,CancellationToken token)
+    {
+        if(image.DrawingPage is not {} group||image.GeometryOnly||group.FloatingTextFrames.Count==0||
+            group.FloatingTextFrames.Any(frame=>frame.Content.DisplayLines.Any(line=>line.Images.Count!=0)||
+                frame.Content.FloatingPictures.Count!=0||frame.Content.FloatingTextFrames.Count!=0))return null;
+        var lines=group.FloatingTextFrames.SelectMany(frame=>frame.Content.DisplayLines)
+            .Select(line=>line.Native).OfType<ComposedLine>();
+        if(lines.Sum(line=>line.Parts.Sum(part=>part.Fragment?.Measure?.Glyphs.Length??0)+
+            line.Generated.Sum(part=>(part.Fragment.Measure?.Glyphs.Length??0)*(long)part.Count))>2048)return null;
+        token.ThrowIfCancellationRequested();
+        using var output=new MemoryStream();
+        try
+        {
+            using(var canvas=SKSvgCanvas.Create(SKRect.Create(image.Width,image.Height),output))
+            {
+                DrawFloatingDrawings(canvas,group,behind:false,outlineText:true);
+            }
+            token.ThrowIfCancellationRequested();
+            const int maxBytes=4*1024*1024;
+            if(output.Length is 0 or >maxBytes)return null;
+            byte[] bytes=output.ToArray();
+            using var input=new MemoryStream(bytes,writable:false);
+            using var reader=XmlReader.Create(input,new XmlReaderSettings
+                {DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=maxBytes});
+            var svg=XDocument.Load(reader);
+            if(svg.Root?.Name!="{http://www.w3.org/2000/svg}svg"||
+                svg.Root.Descendants().Any(element=>element.Name.Namespace!=svg.Root.Name.Namespace||
+                    element.Name.LocalName is not ("path" or "rect" or "ellipse" or "circle" or "line" or "polygon" or
+                        "polyline" or "g" or "defs" or "clipPath")||element.Attributes().Any(a=>a.Name.LocalName=="href")))
+                return null;
+            return image with{PublicationVector=bytes};
+        }
+        catch(InvalidDataException error) when(error.Message=="EXPORT_VECTOR_GLYPH_UNAVAILABLE"){return null;}
+        catch(XmlException){return null;}
+    }
+
     // The drawing painter remains shared with the reader and the PDF exporter.
     internal static InlineImage? PublicationImage(InlineImage original,LineComposer? painter,CancellationToken token)
     {
+        if(original.GeometryOnly)return null;
         return Render(original.ResourceId,original.Source,new(0,0,original.Width,original.Height),
             canvas=>
             {

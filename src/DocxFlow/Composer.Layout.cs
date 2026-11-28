@@ -30,6 +30,7 @@ public static partial class Composer
         public IReadOnlyList<PageTab> Tabs {get;init;}=[];
         public ComposedLine? Native {get;init;}
         public bool ClipToLineBox {get;init;}
+        public bool ManualBreakOnly {get;init;}
     }
     sealed record MeasuredParagraph(LayoutParagraph Paragraph,IReadOnlyList<MeasuredLine> Lines)
     {
@@ -77,6 +78,8 @@ public static partial class Composer
         var keep=native&&measured.Any(p=>p.Paragraph.Properties.KeepNext)?PlanNativeKeeps(measured,measuredTables,Check,
             footnotes is null?null:NoteHeight):null;
         var placementIssues=new List<FlowIssue>();
+        var reportedExactCells=new HashSet<string>(StringComparer.Ordinal);
+        var blanksBeforeManualBreak=BlankParagraphsBeforeManualBreak(measured,Check);
         int oversizedThrough=-1;
         var pages=replay is null?new List<ComposedPage>():new(replay.Prefix.Take(replay.Checkpoint.Sheets));
         var current=new List<PageLine>();var currentCells=new List<PageCell>();
@@ -89,12 +92,14 @@ public static partial class Composer
         int previousPageSection=replay?.Checkpoint.PreviousSection??0;
         int? lastPageNumber=replay is null?0:replay.Checkpoint.PrintedNumber;
         PageGeometry geometry=GeometryOnNextPage();
+        PageGeometry regionGeometry=geometry;
         float cursor=geometry.Top,after=0;
         int balancedSection=0,balancedSheet=-1;
         float balancedHeight=0;
         float bandTop=geometry.Top,bandBottom=PageBandBottom(geometry.Top),bandUsed=bandTop;
         int column=0,band=0,firstLine=0,firstCell=0;
         bool finalColumnBreak=false;
+        bool bodyInkOnPage=false;
         var notesOnPage=new List<(SemanticSource Call,FootnoteSlice Slice)>();
         var endnotesOnPage=new List<PageFootnote>();
         (SemanticSource Call,FootnoteBlock Block,int First)? noteCarry=null;
@@ -106,14 +111,14 @@ public static partial class Composer
         var alternateTables=new Dictionary<(string,long),MeasuredTable>();
         FlowColumns? Columns()=>paper?[section-1].ColumnLayout;
         float RegionHeight()=>bandBottom-bandTop;
-        float RegionLeft()=>Columns() is {} plan?geometry.Left+PageComposer.Points(plan.Columns[column].Offset):geometry.Left;
-        float RegionRight()=>Columns() is {} plan?RegionLeft()+PageComposer.Points(plan.Columns[column].Width):geometry.Width-geometry.Right;
+        float RegionLeft()=>Columns() is {} plan?regionGeometry.Left+PageComposer.Points(plan.Columns[column].Offset):regionGeometry.Left;
+        float RegionRight()=>Columns() is {} plan?RegionLeft()+PageComposer.Points(plan.Columns[column].Width):geometry.Width-regionGeometry.Right;
         (float Left,float Right) InkBounds()
         {
             if(Columns() is not {} plan)return (0,geometry.Width);
-            float left=column==0?0:(RegionLeft()+geometry.Left+
+            float left=column==0?0:(RegionLeft()+regionGeometry.Left+
                 PageComposer.Points(plan.Columns[column-1].Offset+plan.Columns[column-1].Width))/2;
-            float right=column+1==plan.Columns.Length?geometry.Width:(RegionRight()+geometry.Left+
+            float right=column+1==plan.Columns.Length?geometry.Width:(RegionRight()+regionGeometry.Left+
                 PageComposer.Points(plan.Columns[column+1].Offset))/2;
             return (left,right);
         }
@@ -126,6 +131,12 @@ public static partial class Composer
             bool first=section!=previousPageSection;
             return page.GeometryOn(pages.Count+1,first,first&&page.PageNumberStart is {} restart?restart:lastPageNumber+1);
         }
+        PageGeometry GeometryOnCurrentPage(int number,PageGeometry fallback)
+        {
+            if(paper is null)return fallback;
+            var settings=paper[number-1];
+            return settings.GeometryOn(pages.Count+1,false,lastPageNumber+1);
+        }
         float PageBandBottom(float top)
         {
             if(bandTrial is {} trial)
@@ -134,10 +145,13 @@ public static partial class Composer
                 if(pages.Count==0)return top+trial.FirstHeight;
             }
             if(section==balancedSection&&pages.Count==balancedSheet)return top+balancedHeight;
-            return geometry.Height-geometry.Bottom;
+            return regionGeometry.Height-regionGeometry.Bottom;
         }
         PlacedFlowRegion? RegionOccurrence()=>Columns() is {} layout?new(section,band,column,
-            new(PageComposer.Emu(RegionLeft()),PageComposer.Emu(bandTop),layout.Columns[column].Width,PageComposer.Emu(RegionHeight())),layout.Source):null;
+            new(PageComposer.Emu(RegionLeft()),PageComposer.Emu(bandTop),layout.Columns[column].Width,PageComposer.Emu(RegionHeight())),layout.Source):
+            band>0&&paper?[section-1].Source is {} sectionSource?new(section,band,0,
+                new(PageComposer.Emu(RegionLeft()),PageComposer.Emu(bandTop),PageComposer.Emu(RegionRight()-RegionLeft()),
+                    PageComposer.Emu(RegionHeight())),sectionSource):null;
         void ResetRegion()
         {
             firstLine=current.Count;firstCell=currentCells.Count;
@@ -148,6 +162,7 @@ public static partial class Composer
         {
             pageSection=section;
             geometry=GeometryOnNextPage();
+            regionGeometry=geometry;
             band=column=0;
             bandTop=bandUsed=geometry.Top;
             bandBottom=PageBandBottom(bandTop);
@@ -172,6 +187,10 @@ public static partial class Composer
                 throw new InvalidDataException("PAGE_BALANCE_TRIAL_EXHAUSTED");
             if(pages.Count>=500)throw new InvalidDataException("LAYOUT_PAGE_LIMIT");
             ValidateCellBorders(currentCells,Check);
+            foreach(var line in current.Where(line=>line.ClippedByExactRow))
+                if(line.CellId is {} cell&&reportedExactCells.Add(cell))
+                    placementIssues.Add(new("PAGE_EXACT_ROW_CLIP",line.Source,
+                        "La hauteur imposée de la cellule DOC délimite son rendu. Le texte reste accessible en lecture continue.",false,false));
             if(paper is not null)
             {
                 var settings=paper[pageSection-1];
@@ -188,6 +207,7 @@ public static partial class Composer
                 Footnotes=endnotesOnPage.Count==0?PositionNotes():[..endnotesOnPage,..PositionNotes()]
             });
             current.Clear();currentCells.Clear();notesOnPage.Clear();endnotesOnPage.Clear();
+            bodyInkOnPage=false;
             reservedNotes=sideBottomOnPage=borderBottomOnPage=0;ResetPage();
             ContinueNote();
             if(pages.Count==1)firstPage?.Invoke();
@@ -377,7 +397,8 @@ public static partial class Composer
                 string start=p.SectionStart;
                 bool tailPlaced=FlushEndnotes();
                 var nextColumns=paper?[p.Section-1].ColumnLayout;
-                bool newBand=start=="continuous"&&(!PageComposer.SameColumns(Columns(),nextColumns)||
+                bool changedMargins=native&&paper is not null&&p.Geometry!=format;
+                bool newBand=start=="continuous"&&(changedMargins||!PageComposer.SameColumns(Columns(),nextColumns)||
                     Columns() is {Balance:true,Columns.Length:>1}||nextColumns is {Balance:true,Columns.Length:>1});
                 if(tailPlaced||start=="nextPage"||paper is not null&&(start is "oddPage" or "evenPage"))
                 {
@@ -392,16 +413,24 @@ public static partial class Composer
                 }
                 else if(paper is not null&&start=="nextColumn")
                     NextRegion(force:true);
-                else if(start!="continuous"||p.Geometry!=format)
-                    throw new LayoutFailure("LAYOUT_CONTINUOUS_GEOMETRY_UNQUALIFIED",p.Source);
+                else if(start!="continuous"||p.Geometry!=format&&(!changedMargins||
+                    p.Geometry.Width!=format.Width||p.Geometry.Height!=format.Height))
+                    throw new LayoutFailure("LAYOUT_CONTINUOUS_GEOMETRY_UNQUALIFIED",p.Source,
+                        FormattableString.Invariant($"Section {section} vers {p.Section}, transition {start}, feuille {format.Width:F2} × {format.Height:F2} vers {p.Geometry.Width:F2} × {p.Geometry.Height:F2} pt."));
                 float nextTop=Math.Max(bandUsed,cursor);
-                if(newBand&&nextTop>=geometry.Height-geometry.Bottom-.01f)Page();
+                if(newBand&&HasContent())
+                {
+                    var next=GeometryOnCurrentPage(p.Section,p.Geometry);
+                    nextTop=Math.Max(nextTop,next.Top);
+                    if(nextTop+reservedNotes>=next.Height-next.Bottom-.01f)Page();
+                }
                 format=p.Geometry;section=p.Section;
                 if(!HasContent())ResetPage();
                 else if(newBand)
                 {
                     band++;column=0;
-                    bandTop=bandUsed=nextTop;bandBottom=geometry.Height-geometry.Bottom;
+                    regionGeometry=GeometryOnCurrentPage(section,format);
+                    bandTop=bandUsed=nextTop;bandBottom=regionGeometry.Height-regionGeometry.Bottom;
                     ResetRegion();
                 }
                 if(!HasContent()||newBand)BalanceBand(pi);
@@ -676,9 +705,10 @@ public static partial class Composer
                     var region=RegionOccurrence();
                     var tableGeometry=region is null?geometry:geometry with{Left=RegionLeft(),Right=geometry.Width-RegionRight()};
                     float x=TableLeft(table.Table,tableGeometry,width);
-                    float left=region is null?0:RegionLeft(),right=region is null?geometry.Width:RegionRight();
+                    bool withinColumn=Columns() is not null;
+                    float left=withinColumn?RegionLeft():0,right=withinColumn?RegionRight():geometry.Width;
                     if(paper is not null&&(x-edge<left-.01f||x+width+edge>right+.01f))
-                        throw new LayoutFailure(region is null?"PAGE_TABLE_OUTSIDE_PAPER":"PAGE_TABLE_OUTSIDE_COLUMN",table.Table.Source);
+                        throw new LayoutFailure(withinColumn?"PAGE_TABLE_OUTSIDE_COLUMN":"PAGE_TABLE_OUTSIDE_PAPER",table.Table.Source);
                     return x;
                 }
 
@@ -703,9 +733,18 @@ public static partial class Composer
                 !props.PageBreakBefore&&measured[pi-1] is {Paragraph:var previous,Lines:[{PageBreak:true}]}&&
                 previous.Section==p.Section&&previous.Runs.Count(r=>r.Kind=="pageBreak")==1&&
                 previous.Runs.All(r=>r.Kind is "pageBreak" or "paragraphMark");
-            float beforeParagraph=afterStandaloneBreak?0:props.Before;
+            bool breakOnly=item.Lines.All(l=>l.ManualBreakOnly);
+            float beforeParagraph=afterStandaloneBreak||breakOnly?0:props.Before;
             float atRegionStart=beforeParagraph+reserve;
-            float before=(afterStandaloneBreak?0:Math.Max(after,beforeParagraph))+reserve;
+            float before=(afterStandaloneBreak||breakOnly?0:Math.Max(after,beforeParagraph))+reserve;
+            if(blanksBeforeManualBreak[pi]&&Columns() is null&&(bodyInkOnPage||currentCells.Count>0)&&
+                cursor+before+item.Height+reservedNotes>bandBottom+.01f)
+            {
+                // Retain the paragraph's source position at the bottom of this page.
+                // Only a following explicit break can advance this trailing run of blank paragraphs.
+                item=item with{Lines=[item.Lines[0] with{Height=0,Ascent=0,ClipToLineBox=false}]};
+                before=atRegionStart=0;
+            }
             if(!native&&props.KeepNext&&CanKeepWithNext(pi))
             {
                 float chain=item.Height;int next=pi;
@@ -850,6 +889,11 @@ public static partial class Composer
                 while(line+count<segmentEnd&&(!sideLine||count==0))
                 {
                     var candidate=item.Lines[line+count];
+                    if(candidate.ManualBreakOnly)
+                    {
+                        count++;
+                        break;
+                    }
                     foreach(var note in NotesIn(candidate))
                     {
                         float separator=trialReserve==0?footnotes!.Separator.Height:0;
@@ -872,6 +916,23 @@ public static partial class Composer
                     NextRegion();if(native&&line==0)cursor+=atRegionStart;continue;
                 }
                 bool explicitBreak=item.Lines[line+count-1].PageBreak||item.Lines[line+count-1].Native?.Cut==LineCutKind.Column;
+                if(!explicitBreak&&line+count<segmentEnd)
+                {
+                    while(count>0&&item.Lines[line+count-1].Native is
+                        {Cut:LineCutKind.SoftHyphen or LineCutKind.AutomaticHyphen,Properties.Hyphenation.KeepLineAtTrackBottom:true})
+                    {
+                        height-=item.Lines[line+count-1].Height;
+                        count--;
+                    }
+                    if(count==0)
+                    {
+                        if(!RegionHasContent()&&notesOnPage.Count==0)
+                            throw new LayoutFailure("PAGE_HYPHENATION_TRACK_TOO_SHORT",p.Source);
+                        NextRegion();
+                        if(native&&line==0)cursor+=atRegionStart;
+                        continue;
+                    }
+                }
                 if(props.Widow&&!sideLine&&!explicitBreak&&line+count<segmentEnd)
                 {
                     if(!native&&line==0&&count==1&&current.Count>0){Page();continue;}
@@ -913,7 +974,15 @@ public static partial class Composer
                         }
                         float anchorTop=cursor;
                         cursor+=bandShift;
-                        var placed=PositionNative(l,p,RegionLeft(),cursor,leftBound,0,rightBound,geometry.Height) with{FlowRegion=region};
+                        float paintTop=cursor;
+                        if(paper is not null&&square is null&&sourceLine.Parts
+                            .LastOrDefault(part=>part.Control?.Advance is {AbsoluteY:true})?.Control?.Advance?.Vertical is {} position)
+                        {
+                            float candidate=PageComposer.Points(position)-l.Ascent;
+                            if(candidate>=regionGeometry.Top&&candidate+l.Height<=bandBottom-reservedNotes+.01f)
+                                paintTop=candidate;
+                        }
+                        var placed=PositionNative(l,p,RegionLeft(),paintTop,leftBound,0,rightBound,geometry.Height) with{FlowRegion=region};
                         if(square is not null)
                         {
                             long exclusionLeft=Math.Max(0,square.Left);
@@ -970,6 +1039,7 @@ public static partial class Composer
                             placed=placed with{ParagraphBorder=bottomStroke with
                                 {Left=placed.LeftBorder?.X??bottomStroke.Left,Right=placed.RightBorder?.X??bottomStroke.Right}};
                         current.Add(placed);
+                        bodyInkOnPage|=!l.ManualBreakOnly&&(!sourceLine.Parts.IsEmpty||!sourceLine.Generated.IsEmpty);
                         if(square is not null)
                         {
                             float bottom=anchorTop+PageComposer.Points(square.Height);
@@ -1006,13 +1076,14 @@ public static partial class Composer
                         if(fragment.X+ink.Left<-.01f||fragment.X+ink.Right>geometry.Width+.01f||baseline+ink.Top<-.01f||baseline+ink.Bottom>geometry.Height+.01f)throw new InvalidDataException("LAYOUT_GLYPH_OUTSIDE_PAGE");
                     }
                     current.Add(new(p.Id,p.Source,l.Text,left+shift,baseline){Fragments=fragments,Height=l.Height,SourceBreak=l.SourceBreak,HasExplicitPageBreak=l.PageBreak,Section=p.Section,Images=l.Images.Select(i=>i with{X=i.X+left+shift,Y=baseline-i.Image.Height}).ToArray(),Tabs=l.Tabs.Select(t=>t with{From=t.From+left+shift,To=t.To+left+shift}).ToArray()});
+                    bodyInkOnPage|=!string.IsNullOrWhiteSpace(l.Text)||l.Images.Count>0;
                     if(current[^1].Images.Any(i=>i.X<-.01f||i.X+i.Image.Width>geometry.Width+.01f||i.Y<-.01f||i.Y+i.Image.Height>geometry.Height+.01f))throw new InvalidDataException("LAYOUT_IMAGE_OUTSIDE_PAGE");
                     cursor+=l.Height;line++;
                     if(l.PageBreak){Page(true);}
                 }
                 if(!sideLine&&line<item.Lines.Count&&RegionHasContent())NextRegion();
             }
-            after=SpacingAfter(props);
+            after=breakOnly?0:SpacingAfter(props);
 
             bool OtherWidth()=>item.Lines[line].Native is {} nextLine&&TargetRegion()!=nextLine.Region;
             bool DrawsAcrossColumn(SideExclusion? shape)=>
@@ -1132,6 +1203,26 @@ public static partial class Composer
         }
     }
 
+    static bool[] BlankParagraphsBeforeManualBreak(IReadOnlyList<MeasuredParagraph> paragraphs,Action check)
+    {
+        var result=new bool[paragraphs.Count];
+        for(int i=paragraphs.Count-2;i>=0;i--)
+        {
+            check();
+            var current=paragraphs[i];
+            var next=paragraphs[i+1];
+            if(current.Paragraph.Section!=next.Paragraph.Section||next.Paragraph.Properties.PageBreakBefore||
+                !(result[i+1]||next.Lines.Count>0&&next.Lines.All(line=>line.ManualBreakOnly)))continue;
+            var paragraph=current.Paragraph;
+            var props=paragraph.Properties;
+            result[i]=paragraph.TableId is null&&paragraph.List is null&&paragraph.FlowExclusion is null&&
+                paragraph.SideExclusion is null&&!props.PageBreakBefore&&!props.KeepLines&&!props.KeepNext&&
+                !props.HasBorders&&props.Shading is null&&current.Lines.Count==1&&
+                paragraph.Runs.All(run=>run.Kind=="paragraphMark"||run.Kind=="text"&&run.Text.Length==0);
+        }
+        return result;
+    }
+
     internal static bool CanJoinNative(LayoutParagraph first,LayoutParagraph next) =>
         !next.Properties.PageBreakBefore&&(first.Section==next.Section||
             next.SectionStart=="continuous"&&next.Geometry==first.Geometry&&
@@ -1214,6 +1305,8 @@ public static partial class Composer
         }
         MeasuredLine Build(IReadOnlyList<Glyph> data,string sourceBreak="",bool pageBreak=false)
         {
+            if(pageBreak&&data.Count==0&&p.List is null&&!p.Properties.HasBorders&&p.Properties.Shading is null)
+                return new([],"",0,0,0,sourceBreak,true){ManualBreakOnly=true};
             var fragments=new List<PageFragment>();var images=new List<PageImage>();var tabs=new List<PageTab>();float x=0,ascent=0,descent=0;
             for(int i=0;i<data.Count;)
             {
@@ -1347,7 +1440,7 @@ public static partial class Composer
         }
         if(group.Count>0)yield return group;
     }
-    static void DrawStyledPage(SKCanvas canvas,ComposedPage page,SKColor? paper=null,Func<SKColor,SKColor,SKColor>? ink=null)
+    static void DrawStyledPage(SKCanvas canvas,ComposedPage page,SKColor? paper=null,Func<SKColor,SKColor,SKColor>? ink=null,bool outlineText=false)
     {
         DrawFloatingDrawings(canvas,page,behind:true,paper:paper,ink:ink);
         DrawCells(canvas,page);
@@ -1384,7 +1477,8 @@ public static partial class Composer
                 int save=BeginLineClip(line);
                 try
                 {
-                    (page.NativePainter??throw new InvalidDataException("PAGE_DRAW_LEASE")).Paint(canvas,native,line.NativeOffsetX,line.Baseline,SKColors.Black,background,ink);
+                    (page.NativePainter??throw new InvalidDataException("PAGE_DRAW_LEASE")).Paint(canvas,native,line.NativeOffsetX,line.Baseline,
+                        SKColors.Black,background,ink,outlineText);
                 }
                 finally{if(save>=0)canvas.RestoreToCount(save);}
             }
@@ -1430,9 +1524,12 @@ public static partial class Composer
 
         int BeginLineClip(PageLine line)
         {
-            if(!line.ClipToLineBox)return -1;
+            if(!line.ClipToLineBox&&line.SheetClip is null)return -1;
             int save=canvas.Save();
-            canvas.ClipRect(new(0,line.NativeTop,page.Geometry.Width,line.NativeTop+line.Height));
+            if(line.SheetClip is {} clip)
+                canvas.ClipRect(new(clip.Left,clip.Top,clip.Left+clip.Width,clip.Top+clip.Height));
+            if(line.ClipToLineBox)
+                canvas.ClipRect(new(0,line.NativeTop,page.Geometry.Width,line.NativeTop+line.Height));
             return save;
         }
     }
@@ -1445,7 +1542,8 @@ public static partial class Composer
             line.NativeTop+line.Height),paint);
     }
 
-    static void DrawFloatingDrawings(SKCanvas canvas,ComposedPage page,bool behind,bool clipToSheet=true,SKColor? paper=null,Func<SKColor,SKColor,SKColor>? ink=null)
+    static void DrawFloatingDrawings(SKCanvas canvas,ComposedPage page,bool behind,bool clipToSheet=true,SKColor? paper=null,
+        Func<SKColor,SKColor,SKColor>? ink=null,bool outlineText=false)
     {
         if(page.FloatingPictures.Count==0&&page.FloatingTextFrames.Count==0)return;
         int save=canvas.Save();
@@ -1475,14 +1573,14 @@ public static partial class Composer
                     if(bounds.Fill is {} rgb)
                     {
                         using var fill=new SKPaint{Color=new((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb)};
-                        canvas.DrawRect(bounds.X,bounds.Y,bounds.Width,bounds.Height,fill);
+                        DrawPrimitive(fill);
                     }
                     if(bounds.Stroke is {} border)
                     {
                         uint color=border.Color;
                         using var pen=new SKPaint{Color=new((byte)(color>>16),(byte)(color>>8),(byte)color),
                             IsStroke=true,IsAntialias=true,StrokeWidth=border.Width};
-                        canvas.DrawRect(bounds.X,bounds.Y,bounds.Width,bounds.Height,pen);
+                        DrawPrimitive(pen);
                     }
                     int frameSave=canvas.Save();
                     try
@@ -1493,9 +1591,19 @@ public static partial class Composer
                             canvas.RotateDegrees(transform.Degrees);
                         }
                         DrawStyledPage(canvas,frame.Content,bounds.Fill is uint rgbFill ?
-                            new SKColor((byte)(rgbFill>>16),(byte)(rgbFill>>8),(byte)rgbFill) : paper,ink);
+                            new SKColor((byte)(rgbFill>>16),(byte)(rgbFill>>8),(byte)rgbFill) : paper,ink,outlineText);
                     }
                     finally{canvas.RestoreToCount(frameSave);}
+
+                    void DrawPrimitive(SKPaint style)
+                    {
+                        var box=new SKRect(bounds.X,bounds.Y,bounds.X+bounds.Width,bounds.Y+bounds.Height);
+                        if(bounds.Primitive=="ellipse")canvas.DrawOval(box,style);
+                        else if(bounds.Primitive=="line")
+                            canvas.DrawLine(bounds.FlipX?box.Right:box.Left,bounds.FlipY?box.Bottom:box.Top,
+                                bounds.FlipX?box.Left:box.Right,bounds.FlipY?box.Top:box.Bottom,style);
+                        else canvas.DrawRect(box,style);
+                    }
                 }
             }
         }
@@ -1508,6 +1616,25 @@ public static partial class Composer
 
     static void DrawImage(SKCanvas canvas,Dictionary<string,SKBitmap> bitmaps,InlineImage image,float x,float y,LineComposer? painter)
     {
+        if(image.GeometryOnly)
+        {
+            using var outline=new SKPaint{Color=new SKColor(0xff886b43),IsStroke=true,StrokeWidth=.8f,IsAntialias=true};
+            canvas.DrawRect(x,y,image.Width,image.Height,outline);
+            canvas.DrawLine(x,y,x+image.Width,y+image.Height,outline);
+            canvas.DrawLine(x+image.Width,y,x,y+image.Height,outline);
+            return;
+        }
+        if(image.DrawingPage is {} group)
+        {
+            int groupSave=canvas.Save();
+            try
+            {
+                canvas.Translate(x,y);
+                DrawFloatingDrawings(canvas,group,behind:false);
+            }
+            finally{canvas.RestoreToCount(groupSave);}
+            return;
+        }
         if(image.Diagram is {} diagram)
         {
             DrawDiagram(canvas,diagram,x,y,painter??throw new InvalidDataException("PAGE_DRAW_LEASE"));
@@ -1547,12 +1674,13 @@ public static partial class Composer
             canvas.Translate(-picture.Width*crop.Left,-picture.Height*crop.Top);
             using var paint=new SKPaint{Color=SKColors.Black,Style=SKPaintStyle.Stroke,StrokeWidth=1,IsAntialias=true};
             using var path=new SKPath();
-            int textIndex=0;
-            foreach(var stroke in picture.Strokes)
+            foreach(var mark in picture.PaintingOrder())
             {
-                while(textIndex<picture.Texts.Length&&picture.Texts[textIndex].Order<stroke.Order)
-                    DrawTextOutline(picture.Texts[textIndex++]);
+                if(mark.Text is {} text){DrawTextOutline(text);continue;}
+                if(mark.Fill is {} fill){DrawPathMark(fill);continue;}
+                var stroke=mark.Stroke!;
                 var first=stroke.Points[0];
+                paint.Style=SKPaintStyle.Stroke;
                 paint.Color=new((byte)(stroke.Pen.Rgb>>16),(byte)(stroke.Pen.Rgb>>8),(byte)stroke.Pen.Rgb);
                 paint.StrokeWidth=stroke.Pen.Width;
                 path.MoveTo((float)((long)first.X-picture.Left)+.5f,(float)((long)first.Y-picture.Top)+.5f);
@@ -1561,30 +1689,32 @@ public static partial class Composer
                 canvas.DrawPath(path,paint);
                 path.Rewind();
             }
-            while(textIndex<picture.Texts.Length)DrawTextOutline(picture.Texts[textIndex++]);
-            if(!picture.Fills.IsEmpty)
+            void DrawPathMark(MetafileFill fill)
             {
-                paint.Style=SKPaintStyle.Fill;
                 int clipSave=canvas.Save();
-                MetafilePath? activeClip=null;
-                foreach(var fill in picture.Fills)
+                try
                 {
-                    if(!ReferenceEquals(fill.Clip,activeClip))
+                    if(fill.Clip is {} clip)
                     {
-                        canvas.RestoreToCount(clipSave);
-                        clipSave=canvas.Save();
-                        activeClip=fill.Clip;
-                        if(activeClip is not null)
-                        {
-                            MakePath(path,activeClip);
-                            canvas.ClipPath(path,SKClipOperation.Intersect,antialias:true);
-                        }
+                        MakePath(path,clip);
+                        canvas.ClipPath(path,SKClipOperation.Intersect,antialias:true);
                     }
                     MakePath(path,fill.Path);
-                    paint.Color=new((byte)(fill.Rgb>>16),(byte)(fill.Rgb>>8),(byte)fill.Rgb);
-                    canvas.DrawPath(path,paint);
+                    if(fill.Filled)
+                    {
+                        paint.Style=SKPaintStyle.Fill;
+                        paint.Color=new((byte)(fill.Rgb>>16),(byte)(fill.Rgb>>8),(byte)fill.Rgb);
+                        canvas.DrawPath(path,paint);
+                    }
+                    if(fill.Outline is {} pen)
+                    {
+                        paint.Style=SKPaintStyle.Stroke;
+                        paint.Color=new((byte)(pen.Rgb>>16),(byte)(pen.Rgb>>8),(byte)pen.Rgb);
+                        paint.StrokeWidth=pen.Width;
+                        canvas.DrawPath(path,paint);
+                    }
                 }
-                canvas.RestoreToCount(clipSave);
+                finally{canvas.RestoreToCount(clipSave);path.Rewind();}
             }
 
             void DrawTextOutline(MetafileText text)
@@ -1592,7 +1722,18 @@ public static partial class Composer
                 using var outline=SKPath.ParseSvgPathData(text.Outline)??throw new InvalidDataException("PAGE_WMF_OUTLINE");
                 using var fill=new SKPaint{IsAntialias=true,Style=SKPaintStyle.Fill,
                     Color=new((byte)(text.Rgb>>16),(byte)(text.Rgb>>8),(byte)text.Rgb)};
-                canvas.DrawPath(outline,fill);
+                int textSave=canvas.Save();
+                try
+                {
+                    if(text.Clip is {} clip)canvas.ClipRect(new(clip.Left,clip.Top,clip.Left+clip.Width,clip.Top+clip.Height));
+                    if(text.Background is {} background)
+                    {
+                        using var paper=new SKPaint{Color=new SKColor(0xff000000|text.BackgroundRgb)};
+                        canvas.DrawRect(background.Left,background.Top,background.Width,background.Height,paper);
+                    }
+                    canvas.DrawPath(outline,fill);
+                }
+                finally{canvas.RestoreToCount(textSave);}
             }
         }
         finally{canvas.RestoreToCount(save);}

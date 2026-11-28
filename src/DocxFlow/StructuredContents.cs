@@ -13,11 +13,19 @@ internal sealed partial class StructuredPublication
     XElement[] BuildOdtBody()
     {
         nativeContents=FindOdtContents();
-        if(nativeContents is not {} contents)return Blocks(model.BodyBlocks);
+        var flow=new OdtBreakFlow();
+        var end=new List<XElement>();
+        if(nativeContents is not {} contents)
+        {
+            var body=OdtSectionedBlocks(model.BodyBlocks,flow);
+            FinishOdtBreaks(flow,end);
+            return [..body,..end];
+        }
         var blocks=model.BodyBlocks;
-        var before=Blocks(blocks.Take(contents.First));
-        var cached=Blocks(blocks.Skip(contents.First).Take(contents.Last-contents.First+1));
-        var after=Blocks(blocks.Skip(contents.Last+1));
+        var before=OdtSectionedBlocks(blocks.Take(contents.First),flow);
+        var cached=OdtSectionedBlocks(blocks.Skip(contents.First).Take(contents.Last-contents.First+1),flow);
+        var after=OdtSectionedBlocks(blocks.Skip(contents.Last+1),flow);
+        FinishOdtBreaks(flow,end);
         const string entryStyle="LwContentsEntry";
         OdtNamedStyles.Add(new XElement(Style+"style",new XAttribute(Style+"name",entryStyle),
             new XAttribute(Style+"family","paragraph")));
@@ -35,7 +43,7 @@ internal sealed partial class StructuredPublication
             source,new XElement(Text+"index-body",cached));
         Feature("editable-contents",PublicationRetention.Native,model.Source(contents.Field).Location,
             "Sommaire ODF actualisable à partir des titres ou des marques reconnues.");
-        return [..before,index,..after];
+        return [..before,index,..after,..end];
     }
 
     OdtContents? FindOdtContents()

@@ -50,7 +50,12 @@ public sealed partial class ReaderWindow
         if(changed)ActivatePage(index);
         var point=e.GetPosition(sheet);
         var pt=new Point(point.X/(PointsToDip*zoom),point.Y/(PointsToDip*zoom));
-        if(e.GetCurrentPoint(sheet).Properties.IsLeftButtonPressed&&FollowNativePageLink(pt))return;
+        if(e.GetCurrentPoint(sheet).Properties.IsLeftButtonPressed)
+        {
+            if(HitCopyPage(composition!.Pages[index],pt,false) is {} caret&&
+                BeginCopyDrag(e,caret,()=>FollowNativePageLink(pt)))viewport.Focus();
+            else if(FollowNativePageLink(pt))return;
+        }
         SelectNativeAt(pt);
         var current=composition!.Pages[index];
         var cell=current.Cells.FirstOrDefault(c=>pt.X>=c.X&&pt.X<c.X+c.Width&&pt.Y>=c.Y&&pt.Y<c.Y+c.Height);
@@ -261,7 +266,7 @@ public sealed partial class ReaderWindow
     void AppendSourceText(InlineCollection dest,ReadableBlock block,NonprintingBudget budget)
     {
         string text=block.Text;
-        if(!marksRequested){dest.Add(new Run(text));return;}
+        if(!marksRequested){AddRun(0,text.Length);return;}
         int start=0;
         for(int i=0;i<text.Length;i++)
         {
@@ -272,11 +277,18 @@ public sealed partial class ReaderWindow
                 documentIndex?.SpaceSource(block.Id,i,scalar);
             if(source is null)continue;
             if(budget.Remaining<=0){budget.Truncated=true;break;}
-            dest.Add(new Run(text[start..(i+1)]));
+            AddRun(start,i+1);
             AddReadingMark(dest,symbol,budget,source.Value,overPrevious:true);
             start=i+1;
         }
-        if(start<text.Length)dest.Add(new Run(text[start..]));
+        if(start<text.Length)AddRun(start,text.Length);
+
+        void AddRun(int first,int last)
+        {
+            var run=new Run(text[first..last]);
+            SetCopyInlineSource(run,block.Id,first);
+            dest.Add(run);
+        }
     }
 
     internal sealed class NonprintingBudget

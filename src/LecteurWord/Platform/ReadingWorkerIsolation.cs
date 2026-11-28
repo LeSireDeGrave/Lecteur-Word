@@ -25,9 +25,11 @@ internal static class ReadingWorkerIsolation
         228, 230, 231, 273, 318, 334,             // clocks, exit_group, thread robustness, random, rseq
     ];
 
+    internal static bool IsSupported => OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+
     internal static bool Apply()
     {
-        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
+        if (!IsSupported ||
             prctl(SetDumpable, 0, 0, 0, 0) != 0 || prctl(SetNoNewPrivileges, 1, 0, 0, 0) != 0)
             return false;
 

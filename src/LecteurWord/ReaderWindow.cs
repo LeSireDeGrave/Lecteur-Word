@@ -36,6 +36,7 @@ public sealed partial class ReaderWindow:Window
     readonly TextBlock empty=new(){Name="ReadingAvailability",FontSize=20,TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center};
     readonly Button openReading=new(){Name="OpenContinuousReading",HorizontalAlignment=HorizontalAlignment.Center};
     readonly Button openDiagnostics=new(){Name="OpenPaginationDiagnostics",HorizontalAlignment=HorizontalAlignment.Center};
+    readonly Button docPageDiagnostics=new(){Name="DocPageReservations",IsVisible=false,VerticalAlignment=VerticalAlignment.Center};
     readonly StackPanel unavailablePanel=new(){Spacing=14,HorizontalAlignment=HorizontalAlignment.Center,
         VerticalAlignment=VerticalAlignment.Center,MaxWidth=490,Margin=new Thickness(18)};
     readonly Button previous,next,export,zoomOut,zoomIn,diagnostics,cancel,fitWidth;
@@ -71,9 +72,11 @@ public sealed partial class ReaderWindow:Window
     string T(string fr,string en)=>Translate(fr,en);
     public ReaderWindow():this(null){}
 
-    internal ReaderWindow(ThemePreference? preference, SessionRecoveryService? recovery = null, string? startupWarning = null, ExtensionManagerService? extensions = null)
+    internal ReaderWindow(ThemePreference? preference, SessionRecoveryService? recovery = null, string? startupWarning = null,
+        ExtensionManagerService? extensions = null, Func<FilePickerOpenOptions, Task<IReadOnlyList<IStorageFile>>>? wordPicker = null)
     {
         themePreference=preference;this.recovery=recovery;this.startupWarning=startupWarning;this.extensions=extensions;
+        this.wordPicker=wordPicker;
         appearance=ReaderAppearance.Current;
         LoadLanguage();
         LoadAccessibility();
@@ -82,12 +85,15 @@ public sealed partial class ReaderWindow:Window
         Title="Lecteur Word";Icon=BrandAssets.WindowIcon;Width=1240;Height=850;MinWidth=640;MinHeight=500;
         FontFamily=new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter");FontSize=13;
         var root=new Grid{RowDefinitions=new RowDefinitions("43,Auto,*,Auto")};Content=root;
-        var open=IconButton("open","Ouvrir un DOCX (Ctrl+O)","Open DOCX (Ctrl+O)",ChooseOpen);
+        var open=IconButton("open","Ouvrir un document Word (Ctrl+O)","Open a Word document (Ctrl+O)",ChooseOpen);
         var properties=IconButton("info","Propriétés du document","Document properties",()=>{ShowPanel("properties");return Task.CompletedTask;});
         properties.Name="DocumentProperties";
         export=IconButton("export","Exporter","Export",ShowPublicationAsync);
         export.Name="OpenPublication";UpdateToggle(export,true);
-        AddGroup(open,properties,export);
+        closeWordDocument=IconButton("cancel","Fermer le document (Ctrl+W)","Close document (Ctrl+W)",
+            ()=>{CloseWordDocument();return Task.CompletedTask;});
+        closeWordDocument.Name="CloseWordDocument";
+        AddGroup(open,closeWordDocument,properties,export);
 
         var outline=IconButton("nav","Sommaire","Outline",()=>{ShowPanel("outline");return Task.CompletedTask;});
         var find=IconButton("search","Rechercher (Ctrl+F)","Search (Ctrl+F)",()=>{ShowPanel("search");query.Focus();return Task.CompletedTask;});
@@ -95,11 +101,14 @@ public sealed partial class ReaderWindow:Window
         previous=IconButton("prev","Page précédente (Alt+←)","Previous page (Alt+←)",()=>{GoToPage(page-1);return Task.CompletedTask;});
         next=IconButton("next","Page suivante (Alt+→)","Next page (Alt+→)",()=>{GoToPage(page+1);return Task.CompletedTask;});
         pageActions.Children.Add(previous);pageActions.Children.Add(next);
-        AddGroup(outline,find,bookmarks,pageActions);
+        InitializePageNumberInput();
+        AddGroup(outline,find,bookmarks,CreateCopyActions(),pageActions);
 
         rulerToggle=IconButton("ruler","Afficher ou masquer la règle (F7)","Toggle ruler (F7)",()=>{ToggleRuler();return Task.CompletedTask;});rulerToggle.Name="ToggleRuler";
         marksToggle=IconButton("marks","Afficher ou masquer les marques de mise en forme","Toggle formatting marks",()=>{ToggleMarks();return Task.CompletedTask;});marksToggle.Name="ToggleNonprinting";
         var fitPage=IconButton("fit","Ajuster à la largeur (Ctrl+9)","Fit to width (Ctrl+9)",()=>{FitToWidth();return Task.CompletedTask;});fitPage.Name="TopFitWidth";
+        var fitSheet=IconButton("sheet","Ajuster à la page","Fit to page",()=>{FitToPage();return Task.CompletedTask;});
+        fitSheet.Name="TopFitPage";
         chocolateTheme=IconButton("sun","Chocolat & Crème","Chocolate & Cream",()=>{SetTheme(1);return Task.CompletedTask;});
         blueTheme=IconButton("palette","Bleu Microsoft","Microsoft Blue",()=>{SetTheme(2);return Task.CompletedTask;});
         nightTheme=IconButton("moon","Sombre","Dark",()=>{SetTheme(3);return Task.CompletedTask;});
@@ -110,6 +119,7 @@ public sealed partial class ReaderWindow:Window
         nightTheme.Name="ThemeNight";systemTheme.Name="ThemeSystem";
         InitializeViewButtons();
         AddGroup(rulerToggle,marksToggle,fitPage,lightTheme,chocolateTheme,blueTheme,nightTheme,systemTheme,ReadingColorButton());
+        AddGroup(fitSheet);
 
         navigationToggle=IconButton("sidebar","Afficher ou masquer la navigation (F9)","Toggle navigation (F9)",()=>{ToggleNavigation();return Task.CompletedTask;});navigationToggle.Name="ToggleNavigation";
         panelToggle=IconButton("drawer","Afficher ou masquer les éléments (F8)","Toggle document elements (F8)",()=>{ToggleElements();return Task.CompletedTask;});panelToggle.Name="ToggleElements";
@@ -141,11 +151,13 @@ public sealed partial class ReaderWindow:Window
         });
         openReading.Click+=(_,_)=>SetReadingView(ReadingView.Continuous);
         openDiagnostics.Click+=(_,_)=>ShowPanel("diagnostics");
-        sizeDependentControls=[fitPage];
+        docPageDiagnostics.Click+=(_,_)=>ShowPanel("diagnostics");
+        sizeDependentControls=[fitPage,fitSheet];
         copyTimer.Tick+=(_,_)=>{copyConfirmation.IsVisible=false;copyTimer.Stop();};
         query.TextChanged+=(_,_)=>{if(navMode=="search")FillSearch();};
-        viewport.SizeChanged+=(_,_)=>{if(fittingWidth&&composition?.Available==true&&!simplified)FitToWidth();UpdateRuler();};
+        viewport.SizeChanged+=(_,_)=>{if(CurrentPage>0){if(fittingWidth)FitToWidth();else if(fittingPage)FitToPage();}UpdateRuler();};
         AddHandler(KeyDownEvent,OnWorkspaceKeys,RoutingStrategies.Tunnel);
+        InitializeCopyInput();
         KeyDown+=OnKeys;Closed+=(_,_)=>{closed=true;copyTimer.Stop();typographyCancellation?.Cancel();pending?.Cancel();exportCancellation?.Cancel();ResetPageDeck();nativePageLease?.Dispose();foreach(var thumb in thumbnails)thumb.Dispose();};
         appearance.Changed+=UpdateThemeIndicators;
         Closed+=(_,_)=>appearance.Changed-=UpdateThemeIndicators;
@@ -172,15 +184,31 @@ public sealed partial class ReaderWindow:Window
     }
     async Task ChooseOpen()
     {
-        var files=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title=T("Ouvrir un document Word","Open a Word document"),AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("DOCX"){Patterns=["*.docx"]},FilePickerFileTypes.All]});
-        if(files.Count>0 && files[0].TryGetLocalPath() is {} path)await OpenDocumentAsync(path);
+        if (filePickerOpen) return;
+        filePickerOpen=true;
+        try
+        {
+            var options=WordPickerOptions();
+            var files=await (wordPicker is null?StorageProvider.OpenFilePickerAsync(options):wordPicker(options));
+            try
+            {
+                if(!closed && files.Count>0 && files[0].TryGetLocalPath() is {} path)await OpenDocumentAsync(path);
+            }
+            finally { foreach (var file in files) file.Dispose(); }
+        }
+        catch(Exception error)
+        {
+            RecordIncident(error,SessionStage.Interface);
+            status.Text=T("Action interrompue - consulter le rapport","Action interrupted - view incident report");
+        }
+        finally { filePickerOpen=false; }
     }
 
     static string? DroppedDocument(DragEventArgs args)
     {
         if(args.DataTransfer.TryGetFiles() is not [IStorageFile file] || file.TryGetLocalPath() is not {} path)
             return null;
-        return Path.IsPathFullyQualified(path)&&Path.GetExtension(path).Equals(".docx",StringComparison.OrdinalIgnoreCase)
+        return Path.IsPathFullyQualified(path)&&AcceptsWordExtension(path)
             ? path : null;
     }
 
@@ -201,6 +229,7 @@ public sealed partial class ReaderWindow:Window
         var open=System.Diagnostics.Stopwatch.StartNew();
         Log("queued","");
         typographyCancellation?.Cancel();pending?.Cancel();var cancellation=new CancellationTokenSource();pending=cancellation;cancel.IsVisible=true;
+        if (wordHome is not null) wordHome.IsEnabled=false;
         PageCompositionLease? candidate=null;
         status.Text=T("Lecture et inspection…","Reading and inspecting…");
         bool published=false;
@@ -217,7 +246,8 @@ public sealed partial class ReaderWindow:Window
                 {
                     ReaderOpenMemory.Prepare(OpenInspectionOptions,request,cancellation.Token);
                     var clock=new OpenClock();
-                    var result=DocumentInspector.InspectDocument(path,OpenInspectionOptions,cancellation.Token);
+                    var result=DocumentInspector.InspectReaderDocument(path,OpenInspectionOptions,cancellation.Token);
+                    bool importedDoc=result.Manifest.Format=="legacyDoc";
                     clock.Report(request,"inspection",result.Manifest.InspectionComplete?"ready":
                         result.Manifest.Diagnostics.FirstOrDefault(d=>d.Severity=="error")?.Code??"unavailable");
                     var model=FlowReader.Read(result);
@@ -228,16 +258,19 @@ public sealed partial class ReaderWindow:Window
                         ReadHistoricalChoices(result.Manifest.SourceSha256));
                     var proposed=candidate?.Snapshot;
                     clock.Report(request,"composition",proposed?.Coverage.ToString()??"skipped");
-                    bool adopt=proposed is {Rendering.Pagination:PageCoverage.Complete,Composition.Available:true,RulerModel:not null};
+                    bool adopt=CanShowNativePages(proposed,importedDoc);
                     var pageModel=adopt?proposed!.RulerModel!:LayoutReader.Read(result,cancellation.Token);
-                    var historical=LegacySinglePage.TryCompose(proposed,pageModel,cancellation.Token);
-                    var layout=adopt?proposed!.Composition:historical??
-                        (proposed is null?new Composition([],model.Issues):proposed.Composition with{Pages=[]});
+                    var layout=adopt
+                        ?proposed!.Rendering.Pagination==PageCoverage.Partial
+                            ?proposed.Composition with{DisplayMeasuredPrefix=true}:proposed.Composition
+                        :LegacySinglePage.TryCompose(proposed,pageModel,cancellation.Token)??
+                            (proposed is null?new Composition([],model.Issues):proposed.Composition with{Pages=[]});
                     var readingLayout=pageModel.Paragraphs.ToDictionary(p=>p.Id,StringComparer.Ordinal);
                     if(proposed?.RulerModel is {} nativeLayout)
                         foreach(var p in nativeLayout.Paragraphs)readingLayout.TryAdd(p.Id,p);
                     var index=ReaderDocumentIndex.Build(result,reading,layout,cancellation.Token,proposed?.Semantic);
-                    return(result,model,layout,pageModel,reading,readingLayout,index,nativeStatus:proposed?.Coverage.ToString(),
+                    var copy=DocumentCopyModel.Build(reading,index,readingLayout,cancellation.Token);
+                    return(result,model,layout,pageModel,reading,readingLayout,index,copy,importedDoc,nativeStatus:proposed?.Coverage.ToString(),
                         gaps:proposed?.Gaps??[]);
                 },cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
@@ -249,12 +282,15 @@ public sealed partial class ReaderWindow:Window
                 nativePageGaps=data.gaps;
                 displayedFonts=null;inspection=data.result;flow=data.model;composition=data.layout;pageModel=data.layout.Available?data.pageModel:null;
                 readable=data.reading;readingParagraphs=data.readingLayout;typographyDiagnostics=null;documentIndex=data.index;fileName=Path.GetFileName(path);
+                ResetDocumentCopy(data.copy);
                 page=0;collapsedOutline.Clear();visibleBlockId=null;CurrentBlockId=null;CurrentNoteReferenceId=null;CurrentSection=1;ActiveReadingContext=null;
-                readingView=data.layout.Available?ReadingView.SinglePage:ReadingView.Unavailable;
-                fittingWidth=false;
+                readingView=data.layout.Available?ReadingView.SinglePage:
+                    data.importedDoc&&readable.Available?ReadingView.Continuous:ReadingView.Unavailable;
+                fittingWidth=fittingPage=false;
                 readingList.ItemsSource=readable.Presentation.BodyBlocks;
                 PreparePageAids();SelectPageParagraph();RefreshReadingAppearance();RefreshElements(reset:true);UpdateUi();
                 if(CurrentPage>0)RevealPage(page);
+                if(data.importedDoc&&IsSimplifiedReading)ResetReadingPosition();
                 if(restore is not null)ApplyReadingSnapshot(restore);
                 activeDocumentPath=path;
                 resumeCandidate=null;
@@ -280,6 +316,7 @@ public sealed partial class ReaderWindow:Window
             if(pending==cancellation)
             {
                 pending=null;activeDocumentOperation=null;
+                if (wordHome is not null) wordHome.IsEnabled=true;
                 if(!closed)SaveReading(completed:true, successfulDocument:published?path:null);
             }
             cancel.IsVisible=pending is not null||exportCancellation is not null;
@@ -293,6 +330,7 @@ public sealed partial class ReaderWindow:Window
         var before=restoringPosition?null:CapturePosition();
         ActivatePage(Math.Clamp(index,0,composition!.Pages.Count-1));
         if(fittingWidth)FitToWidth();
+        else if(fittingPage)FitToPage();
         RevealPage(page);
         UpdateActions();UpdateNavigationPosition();if(navMode=="pages")FillPanel();
         RememberNavigation(before);
@@ -307,7 +345,7 @@ public sealed partial class ReaderWindow:Window
                 MoveReadingBlock(index,alignAtTop:false);
             return;
         }
-        fittingWidth=false;ApplyPageZoom(value);
+        fittingWidth=fittingPage=false;ApplyPageZoom(value);
     }
     void ApplyPageZoom(double value)
     {
@@ -323,7 +361,7 @@ public sealed partial class ReaderWindow:Window
         double width=viewport.Viewport.Width>0?viewport.Viewport.Width:viewport.Bounds.Width;
         if(width<=0)return;
         double inset=2*PageInset+3+(readingView==ReadingView.FacingPages?SpreadGutter:0);
-        fittingWidth=true;ApplyPageZoom(Math.Max(1,width-inset)/(PageWidthInPoints(page)*PointsToDip));
+        fittingPage=false;fittingWidth=true;ApplyPageZoom(Math.Max(1,width-inset)/(PageWidthInPoints(page)*PointsToDip));
     }
     public void ToggleNavigation()
     {
@@ -399,19 +437,23 @@ public sealed partial class ReaderWindow:Window
         Title=fileName.Length==0?"Lecteur Word":fileName+" — Lecteur Word";
         bool available=composition?.Available==true;
         UpdateReadingMode();
-        unavailablePanel.IsVisible=readingView==ReadingView.Unavailable;
+        UpdateWordHome();
+        unavailablePanel.IsVisible=readingView==ReadingView.Unavailable&&wordHome?.IsVisible!=true;
         openDiagnostics.IsVisible=inspection is not null;
         openDiagnostics.Content=T("Voir les diagnostics","View diagnostics");
         openReading.IsVisible=CanUseView(ReadingView.Continuous);
         openReading.Content=T("Ouvrir en lecture continue","Open in continuous reading");
-        empty.Text=inspection is null?T("Ouvrez un document DOCX","Open a DOCX document"):
-            inspection.Manifest.Format=="legacyDoc"?
-                T("Le format DOC binaire est prévu pour la V2. Ouvrez un document DOCX.","Binary DOC is planned for V2. Open a DOCX document."):
-            !inspection.Manifest.InspectionComplete?
-                T("Le fichier n’a pas pu être interprété comme un DOCX valide et pris en charge.","The file could not be interpreted as a valid, supported DOCX."):
+        empty.Text=inspection is null?T("Ouvrir un document Word","Open a Word document"):
+            !inspection.Manifest.InspectionComplete?WordOpenFailure():
             T("Ce document ne peut pas encore être paginé entièrement. Les diagnostics indiquent les éléments en cause.",
                 "This document cannot yet be fully paginated. The diagnostics identify what prevents pagination.");
         warning.Text=inspection is null||readingView==ReadingView.Unavailable?"":
+            available&&HasDocPageReservations?
+                nativePageLease?.Snapshot.Rendering.Pagination==PageCoverage.Partial
+                    ?LocalFormat("pages.doc-partial","{0} pages calculées · pagination partielle",
+                        "{0} composed pages · partial pagination",composition!.Pages.Count)
+                    :LocalFormat("pages.doc-reserved","{0} pages calculées · réserves de restitution",
+                        "{0} composed pages · rendering reservations",composition!.Pages.Count):
             simplified?available?T("Lecture continue","Continuous reading"):
                 T("Pagination complète indisponible · lecture continue","Complete pagination unavailable · continuous reading"):
             ShowsHistoricalPage?T("Page calculée · profil historique","Calculated page · historical profile"):
@@ -419,6 +461,8 @@ public sealed partial class ReaderWindow:Window
         ToolTip.SetTip(warning,T("Fidélité à Microsoft Word non qualifiée. Consultez les propriétés et diagnostics du document.",
             "Microsoft Word fidelity is unqualified. See document properties and diagnostics."));
         warning.IsVisible=!string.IsNullOrWhiteSpace(warning.Text);
+        docPageDiagnostics.IsVisible=available&&HasDocPageReservations;
+        docPageDiagnostics.Content=T("Voir les réserves","View reservations");
         status.Text="";
         if(available&&!simplified)SelectPageParagraph(CurrentBlockId);
         UpdateActions();FillPanel();
@@ -426,18 +470,26 @@ public sealed partial class ReaderWindow:Window
     void UpdateActions()
     {
         bool available=CurrentPage>0;
-        pageActions.IsVisible=available&&composition!.Pages.Count>1;
+        pageActions.IsVisible=available;
+        UpdatePageNumberInput(available);
         previous.IsVisible=available&&page>0;next.IsVisible=available&&page<composition!.Pages.Count-1;
         foreach(var control in sizeDependentControls)control.IsVisible=available;
-        export.IsEnabled=inspection?.Manifest.InspectionComplete==true&&exportCancellation is null;
-        export.IsVisible=inspection?.Manifest.InspectionComplete==true;
+        export.IsEnabled=CanExportCurrentWord&&exportCancellation is null;
+        export.IsVisible=CanExportCurrentWord;
+        if(closeWordDocument is not null)
+        {
+            closeWordDocument.IsVisible=inspection is not null;
+            closeWordDocument.IsEnabled=exportCancellation is null;
+        }
         pageLabel.IsVisible=available||IsSimplifiedReading;
-        pageLabel.Text=available?LocalFormat("document.page","Page {0} / {1}","Page {0} / {1}",page+1,composition!.Pages.Count)
+        pageLabel.Text=available?nativePageLease?.Snapshot.Rendering.Pagination==PageCoverage.Partial&&HasDocPageReservations
+            ?LocalFormat("pages.doc-number","Page {0} · {1} pages calculées","Page {0} · {1} composed pages",page+1,composition!.Pages.Count)
+            :LocalFormat("document.page","Page {0} / {1}","Page {0} / {1}",page+1,composition!.Pages.Count)
             :T("Lecture continue","Continuous reading");
         ToolTip.SetTip(pageLabel,available?T("Pages calculées par Lecteur Word","Pages calculated by Lecteur Word"):
             T("Lecture simplifiée, sans pagination calculée","Simplified reading, without calculated pages"));
         if(marksToggle is not null)marksToggle.IsVisible=available||IsSimplifiedReading;
-        UpdatePageViewButtons();UpdateFacts(available);UpdateRuler();UpdateNativeSelection();UpdatePageMarks();
+        UpdatePageViewButtons();UpdateFacts(available);UpdateRuler();UpdateNativeSelection();UpdatePageMarks();UpdateCopyActions();
     }
     void ShowPanel(string mode)
     {
@@ -514,6 +566,7 @@ public sealed partial class ReaderWindow:Window
     }
     void OnWorkspaceKeys(object? sender,KeyEventArgs e)
     {
+        if(HandleCopyKeys(e)){e.Handled=true;return;}
         if(e.Key==Key.F6&&e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
         {
             FocusWorkspaceRegion(e.KeyModifiers==KeyModifiers.Shift);e.Handled=true;return;
@@ -536,6 +589,7 @@ public sealed partial class ReaderWindow:Window
         if(e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             if(e.Key==Key.O){_=ChooseOpen();e.Handled=true;}
+            else if(e.Key==Key.W){CloseWordDocument();e.Handled=true;}
             else if(e.Key==Key.F){ShowPanel("search");query.Focus();e.Handled=true;}
             else if(e.Key is Key.OemPlus or Key.Add){SetZoom(Zoom+.1);e.Handled=true;}
             else if(e.Key is Key.OemMinus or Key.Subtract){SetZoom(Zoom-.1);e.Handled=true;}

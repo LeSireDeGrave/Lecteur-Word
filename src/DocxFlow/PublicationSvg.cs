@@ -92,22 +92,25 @@ internal static class PublicationSvg
         var drawing=new XElement(Svg+"g",new XAttribute("transform",
             $"scale({Num(image.Width/picture.Width)} {Num(image.Height/picture.Height)})"));
         root.Add(defs,drawing);
-        int textIndex=0;
-        foreach(var stroke in picture.Strokes)
+        var clipIds=new Dictionary<MetafilePath,string>(ReferenceEqualityComparer.Instance);
+        var rectangleClips=new Dictionary<PageRect,string>();
+        foreach(var mark in picture.PaintingOrder())
         {
-            while(textIndex<picture.Texts.Length&&picture.Texts[textIndex].Order<stroke.Order)
-                AddText(picture.Texts[textIndex++]);
+            if(mark.Text is {} text){AddText(text);continue;}
+            if(mark.Fill is {} fill){AddPath(fill);continue;}
+            var stroke=mark.Stroke!;
             drawing.Add(new XElement(Svg+"polyline",new XAttribute("points",string.Join(' ',
                 stroke.Points.Select(point=>Point((float)((long)point.X-picture.Left)+.5f,(float)((long)point.Y-picture.Top)+.5f)))),
                 new XAttribute("fill","none"),new XAttribute("stroke",Color(stroke.Pen.Rgb)),
                 new XAttribute("stroke-width",Num(stroke.Pen.Width))));
         }
-        while(textIndex<picture.Texts.Length)AddText(picture.Texts[textIndex++]);
-        var clipIds=new Dictionary<MetafilePath,string>(ReferenceEqualityComparer.Instance);
-        foreach(var fill in picture.Fills)
+        void AddPath(MetafileFill fill)
         {
             var path=new XElement(Svg+"path",new XAttribute("d",PathData(fill.Path)),
-                new XAttribute("fill",Color(fill.Rgb)),new XAttribute("fill-rule",fill.Path.Winding?"nonzero":"evenodd"));
+                new XAttribute("fill",fill.Filled?Color(fill.Rgb):"none"),
+                new XAttribute("fill-rule",fill.Path.Winding?"nonzero":"evenodd"));
+            if(fill.Outline is {} pen)path.Add(new XAttribute("stroke",Color(pen.Rgb)),
+                new XAttribute("stroke-width",Num(pen.Width)));
             if(fill.Clip is {} clip)
             {
                 if(!clipIds.TryGetValue(clip,out var id))
@@ -123,8 +126,32 @@ internal static class PublicationSvg
             drawing.Add(path);
         }
 
-        void AddText(MetafileText text)=>drawing.Add(new XElement(Svg+"path",new XAttribute("d",text.Outline),
-            new XAttribute("fill",Color(text.Rgb))));
+        void AddText(MetafileText text)
+        {
+            var glyphs=new XElement(Svg+"path",new XAttribute("d",text.Outline),new XAttribute("fill",Color(text.Rgb)));
+            if(text.Clip is null&&text.Background is null){drawing.Add(glyphs);return;}
+            var group=new XElement(Svg+"g");
+            if(text.Clip is {} clip)
+            {
+                if(!rectangleClips.TryGetValue(clip,out var key))
+                {
+                    key="wmfClip"+rectangleClips.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    rectangleClips.Add(clip,key);
+                    defs.Add(new XElement(Svg+"clipPath",new XAttribute("id",key),Rectangle(clip)));
+                }
+                group.SetAttributeValue("clip-path","url(#"+key+")");
+            }
+            if(text.Background is {} background)
+            {
+                var paper=Rectangle(background);
+                paper.SetAttributeValue("fill",Color(text.BackgroundRgb));
+                group.Add(paper);
+            }
+            group.Add(glyphs);
+            drawing.Add(group);
+        }
+        static XElement Rectangle(PageRect box)=>new(Svg+"rect",new XAttribute("x",Num(box.Left)),
+            new XAttribute("y",Num(box.Top)),new XAttribute("width",Num(box.Width)),new XAttribute("height",Num(box.Height)));
         static string PathData(MetafilePath path)=>string.Join(' ',path.Commands.Select(command=>command.Verb switch
         {
             MetafilePathVerb.Move=>"M "+Point(command.Point.X,command.Point.Y),

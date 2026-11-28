@@ -340,7 +340,13 @@ internal static partial class PageComposer
                 .Select(r=>(Frame:r.FloatingTextFrame!,Paragraph:p.Id))).ToDictionary(p=>p.Frame.Id,StringComparer.Ordinal);
             if(floatingPictures.Count+floatingFrames.Count>512)throw new InvalidDataException("PAGE_FLOATING_PICTURE_LIMIT");
             var floatingIds=floatingPictures.Keys.Concat(floatingFrames.Keys).ToHashSet(StringComparer.Ordinal);
+            // A documented box with wrapNone paints an overlay after body and notes are placed.
+            // It has no exclusion or keep constraint to share with the running note area.
+            var picturesAffectingFlow=floatingPictures.Values.Where(p=>
+                !p.Picture.Image.GeometryOnly||p.Picture.Exclusion is not null||p.Picture.SideExclusion is not null).ToArray();
             var floatingStoryIds=floatingFrames.Values.Select(p=>p.Frame.StoryId).ToHashSet(StringComparer.Ordinal);
+            foreach(var group in imageRuns.Values.Select(image=>image.DrawingGroup).OfType<RunningDrawing>())
+                foreach(var story in group.Stories())floatingStoryIds.Add(story);
             var floatingStoryParagraphs=textParagraphs.Values.Where(p=>floatingStoryIds.Contains(p.StoryId))
                 .Select(p=>p.Id).ToHashSet(StringComparer.Ordinal);
             if(floatingIds.Count>0)
@@ -363,6 +369,48 @@ internal static partial class PageComposer
             }
             painter=new(model,measured,typography,images:imageRuns,tableStyles:tableStyles,
                 floatingPictures:floatingIds.Count==0?null:floatingIds,footnoteCalls:noteCalls.Count==0?null:noteCalls,noteNumbers:noteNumbers);
+            var inlineGroups=imageRuns.Where(pair=>pair.Value.DrawingGroup is not null).ToArray();
+            if(inlineGroups.Length>0)
+            {
+                var stories=model.Stories.ToDictionary(story=>story.RootId,StringComparer.Ordinal);
+                var storyText=measured.Paragraphs.ToLookup(paragraph=>paragraph.StoryId);
+                var storyFields=model.Fields.ToLookup(field=>field.StoryId);
+                foreach(var (id,image) in inlineGroups)
+                {
+                    Check();
+                    var geometry=new PageGeometry(image.Width,image.Height,0,0,0,0);
+                    var group=new FloatingTextFrame(id,image.Source,"",0,0,image.Width,image.Height,0,0,0,0,false,0);
+                    var (_,leaves)=image.DrawingGroup!.Place(group,geometry,1);
+                    var placedMembers=ImmutableArray.CreateBuilder<PlacedFloatingTextFrame>();
+                    bool complete=true;
+                    foreach(var leaf in leaves)
+                    {
+                        if(leaf.StoryId.Length==0)
+                        {
+                            var emptyContent=new ComposedPage(1,[]){Geometry=leaf.Geometry,NativePainter=painter};
+                            placedMembers.Add(new(leaf,emptyContent));
+                            continue;
+                        }
+                        if(!stories.TryGetValue(leaf.StoryId,out var story)||storyFields[leaf.StoryId].Any()||
+                            PrepareFrame(leaf,story,reader,painter,textParagraphs,imageRuns,storyText[leaf.StoryId],Check,
+                                _=>{},token) is not {} content)
+                        {
+                            complete=false;
+                            break;
+                        }
+                        placedMembers.Add(new(content.Frame,MoveFrame(content.Page,leaf.X,leaf.Y,1,geometry)));
+                    }
+                    if(complete)
+                        imageRuns[id]=image with{DrawingPage=new ComposedPage(1,[])
+                            {Geometry=geometry,NativePainter=painter,FloatingTextFrames=placedMembers.ToImmutable()}};
+                    else
+                    {
+                        imageRuns[id]=image with{GeometryOnly=true};
+                        Add(new("PAGE_DOC_IMAGE_RESERVED",image.Source,
+                            "Emplacement du groupe conservé. Une zone de texte excède le profil de composition.",false));
+                    }
+                }
+            }
             sections=MeasureRunningMargins(sections,model,reader,painter,typography,measured,
                 textParagraphs,imageRuns,semanticDiagnostics,tableStyles,Check,token);
             FootnoteLayout? footnoteLayout=null;
@@ -382,8 +430,8 @@ internal static partial class PageComposer
                         Composer.CanJoinNative(bodyLayout[i-1],p))).Any();
                 if(noteSections.Any(s=>s.ColumnLayout is not null||s.Body.Width!=noteSection.Body.Width)||
                     sections.Skip(1).Any(s=>s.Start is "continuous" or "nextColumn")||
-                    floatingFrames.Values.Any(p=>p.Frame.Square is null)||floatingPictures.Values.Any(p=>p.Picture.SideExclusion is null)||
-                    noteInKeep&&(floatingPictures.Count>0||floatingFrames.Count>0))
+                    floatingFrames.Values.Any(p=>p.Frame.Square is null)||picturesAffectingFlow.Any(p=>p.Picture.SideExclusion is null)||
+                    noteInKeep&&(picturesAffectingFlow.Length>0||floatingFrames.Count>0))
                 {
                     BlockNoteCalls("PAGE_FOOTNOTE_DEPENDENCIES_UNQUALIFIED",
                         "La réserve de note doit être partagée avec les autres régions et contraintes de la feuille.");
@@ -423,7 +471,7 @@ internal static partial class PageComposer
                     try
                     {
                         if(section.ColumnLayout is not null||floatingFrames.Count>0||
-                            floatingPictures.Values.Any(p=>p.Picture.SideExclusion is null))
+                            picturesAffectingFlow.Any(p=>p.Picture.SideExclusion is null))
                             throw new InvalidDataException("PAGE_ENDNOTE_REGION_UNQUALIFIED");
                         var preparedTail=PrepareFootnoteLayout(model,tail with{Notes=requests},section,reader,painter,textParagraphs,Check,token,
                             endnote:true,diagnose:Add);
@@ -453,6 +501,12 @@ internal static partial class PageComposer
                 {
                     Check();
                     var frame=item.Frame;
+                    if(inspection.Manifest.Format=="legacyDoc"&&frame.Vector is not null&&
+                        !blocked.ContainsKey(item.Paragraph))
+                    {
+                        paintedFrames.Add(frame.Id,(frame,new ComposedPage(1,[]){Geometry=frame.Geometry,NativePainter=painter}));
+                        continue;
+                    }
                     if(!blocked.ContainsKey(item.Paragraph)&&frameStories.TryGetValue(frame.StoryId,out var story)&&
                         !frameFields[frame.StoryId].Any())
                     {
@@ -517,6 +571,8 @@ internal static partial class PageComposer
                 }
             }
             var intrinsicNoteWidths=new Dictionary<string,long>(StringComparer.Ordinal);
+            var legacyWrappingCells=inspection.Manifest.Format=="legacyDoc"?layout.Tables.SelectMany(table=>table.Cells)
+                .Where(cell=>cell.NoWrapSource is null).Select(cell=>cell.Id).ToHashSet(StringComparer.Ordinal):[];
             int intrinsicNoteGlyphs=0;
             foreach(var table in layout.Tables)
             {
@@ -564,7 +620,9 @@ internal static partial class PageComposer
             var paragraphRegions=new Dictionary<string,LineRegion>(StringComparer.Ordinal);
             var usableCellIds=validTables.SelectMany(t=>t.Cells).Select(c=>c.Id).ToHashSet(StringComparer.Ordinal);
             var aliases=validTables.SelectMany(t=>t.Cells).Where(c=>c.MergeOrigin is not null).SelectMany(c=>c.ParagraphIds)
-                .Where(id=>textParagraphs.TryGetValue(id,out var p)&&p.ContextLength==0).ToHashSet(StringComparer.Ordinal);
+                .Where(id=>textParagraphs.TryGetValue(id,out var p)&&(p.ContextLength==0||
+                    p.Fragments.All(fragment=>fragment.Text.Length==0)&&p.Controls.All(control=>control.Advance is not null)))
+                .ToHashSet(StringComparer.Ordinal);
             foreach(var p in layout.Paragraphs)
             {
                 Check();
@@ -576,6 +634,7 @@ internal static partial class PageComposer
                 if(width>0)paragraphRegions.Add(p.Id,new(p.CellOwner??$"section-{p.Section}",0,width)
                 {
                     CenteredImageOverhang=Emu(p.CenteredImageOverhang),
+                    EmergencyCellWrap=p.CellOwner is {} ownerCell&&legacyWrappingCells.Contains(ownerCell),
                     PaperRight=p.CellOwner is null&&section.ColumnLayout is null?
                         width+Emu(section.MirrorMargins?Math.Max(section.Format.Left,section.Format.Right):section.Format.Right):null,
                     RightMargin=p.CellOwner is null&&section.ColumnLayout is null?
@@ -722,6 +781,8 @@ internal static partial class PageComposer
                             Check();
                             if(part.Control is not {Kind:"Drawing"} control)continue;
                             string id=control.Source.NodeId;
+                            PageGeometry anchorGeometry=line.Section==page.Section?page.Geometry:
+                                sections[line.Section-1].GeometryOn(page.Number,false,page.PrintedPageNumber);
                             if(paintedFrames.TryGetValue(id,out var painted))
                             {
                                 var frame=painted.Frame;
@@ -740,7 +801,7 @@ internal static partial class PageComposer
                                     }
                                     character=line.NativeOffsetX+Points(occurrence.X);
                                 }
-                                var (frameX,frameY)=frame.PageOrigin(page.Geometry,page.Number,line.FloatingAnchorTop??line.NativeTop,column,character);
+                                var (frameX,frameY)=frame.PageOrigin(anchorGeometry,page.Number,line.FloatingAnchorTop??line.NativeTop,column,character);
                                 if(!handled.Add(id)||native.Index!=0||line.ParagraphId!=floatingFrames[id].Paragraph||
                                     frame.Square is not null&&line.SideExclusion is null)
                                     RefuseDrawing(id,"PAGE_FLOATING_TEXTBOX_ANCHOR_UNQUALIFIED");
@@ -769,7 +830,7 @@ internal static partial class PageComposer
                             var picture=anchor.Picture;
                             if(!handled.Add(picture.Id)||native.Index!=0||line.ParagraphId!=anchor.Paragraph)
                             {RefuseDrawing(id,"PAGE_FLOATING_ANCHOR_UNQUALIFIED");continue;}
-                            var format=page.Geometry;
+                            var format=anchorGeometry;
                             float horizontal=picture.HorizontalReference switch
                             {
                                 "column" when line.FlowRegion is {} flow=>Points(flow.Bounds.Left),
@@ -777,7 +838,8 @@ internal static partial class PageComposer
                                 _=>0
                             };
                             float x=horizontal+Points(picture.XOffset);
-                            float y=(picture.YFromMargin?format.Top:0)+Points(picture.YOffset);
+                            float y=(picture.YFromParagraph?line.FloatingAnchorTop??line.NativeTop:
+                                picture.YFromMargin?format.Top:0)+Points(picture.YOffset);
                             PageRegion? exclusion=null;
                             if(picture.Exclusion is {} reserved)
                             {
@@ -849,7 +911,8 @@ internal static partial class PageComposer
                     p.List is not null||p.Properties.Alignment!="left"||
                     model.Name(tab.Source.NodeId)!=SemanticIndex.QName(SemanticIndex.W,"tab"))
                     return Intrinsic(p,text,imageRuns,Check,markers.GetValueOrDefault(p.Id),noteCallWidth:NoteWidth,
-                        floatingDrawings:floatingIds);
+                        floatingDrawings:floatingIds,fixedTabs:inspection.Manifest.Format=="legacyDoc"&&p.CellOwner is not null&&
+                            text?.RightToLeft==false,emergencyWrap:p.CellOwner is {} ownerCell&&legacyWrappingCells.Contains(ownerCell));
 
                 var trial=painter.Compose(_=>new(p.Id,0,Emu(1440)),token,markers:markers,orderedParagraphs:[text]);
                 intrinsicTabWork+=trial.Performance.Work;
@@ -1255,7 +1318,10 @@ internal static partial class PageComposer
                     if(fragment.LegacySymbol?.Method=="user")userChoices++;
                     if(fragment.LegacySymbol?.Method=="missing-marker"||fragment.MeasurementIssue=="TEXT_MISSING_FACE")missing++;
                 }
-            var rendering=new PageRenderingStatus(pagination,pagination==PageCoverage.Complete&&missing==0,missing,userChoices);
+            bool reserved=issues.Any(i=>i.Code=="PAGE_DOC_IMAGE_RESERVED")||
+                inspection.Manifest.Diagnostics.Any(d=>d.Code=="DOC_BINARY_UNMAPPED")||
+                inspection.Manifest.Format=="legacyDoc"&&pages.Pages.Any(p=>p.HasDrawingReservations);
+            var rendering=new PageRenderingStatus(pagination,pagination==PageCoverage.Complete&&missing==0&&!reserved,missing,userChoices);
             var coverage=pagination==PageCoverage.Complete&&(missing>0||userChoices>0||issues.Any(i=>i.Code=="LINE_TAB_OUTSIDE_PAPER"))?
                 PageCoverage.Partial:pagination;
             var composition=pages with{Issues=issues.ToImmutableArray(),Profile=Profile,Fonts=layout?.Fonts??new()};
@@ -1286,7 +1352,7 @@ internal static partial class PageComposer
 
     internal static (float Minimum,float Preferred) Intrinsic(LayoutParagraph layout,TextParagraph? p,
         IReadOnlyDictionary<string,InlineImage> images,Action check,MeasuredListMarker? marker=null,long fieldWidth=0,bool fixedTabs=false,
-        Func<TextParagraph,TextControl,long?>? noteCallWidth=null,IReadOnlySet<string>? floatingDrawings=null)
+        Func<TextParagraph,TextControl,long?>? noteCallWidth=null,IReadOnlySet<string>? floatingDrawings=null,bool emergencyWrap=false)
     {
         if(p is null)throw new InvalidDataException("PAGE_AUTOFIT_SOURCE");
         if(layout.List is not null&&marker?.TextStart is null)throw new InvalidDataException("PAGE_AUTOFIT_UNMEASURED");
@@ -1305,7 +1371,10 @@ internal static partial class PageComposer
                 if(!LineComposer.TrackingQualified(f,c,advance))throw new InvalidDataException("PAGE_AUTOFIT_TRACKING_UNQUALIFIED");
                 var text=f.Text.AsSpan(c.Range.Start,c.Range.EndExclusive-c.Range.Start);
                 int end=f.ContextOffset+c.Range.EndExclusive;
-                units.Add((end,advance,text.IndexOfAnyExcept(' ')<0,breaks.GetValueOrDefault(end)));
+                bool hard=breaks.GetValueOrDefault(end);
+                if(emergencyWrap&&!p.RightToLeft)
+                    breaks.TryAdd(end,false);
+                units.Add((end,advance,text.IndexOfAnyExcept(' ')<0,hard));
             }
         }
         foreach(var c in p.Controls)
@@ -1327,6 +1396,8 @@ internal static partial class PageComposer
                 units.Add((c.Offset+1,hyphen.Metrics.Width,false,false));
             else if(c.Kind=="Tab"&&fixedTabs)
                 units.Add((c.Offset+1,0,false,false));
+            else if(c.Advance is {} advance)
+                units.Add((c.Offset+1,Math.Max(0,advance.Horizontal??0),false,false));
             else throw new InvalidDataException("PAGE_AUTOFIT_INLINE_PENDING");
         }
         if(fieldWidth>0)
@@ -1450,9 +1521,13 @@ internal static partial class PageComposer
                 if(source.Number>1&&number is {} restart&&
                     (start=="oddPage"&&restart%2==0||start=="evenPage"&&restart%2!=0))
                     Refuse("PAGE_SECTION_PARITY_CONFLICT","La parité de la reprise contredit le type de saut déclaré.");
-                if(previous is not null&&(start is "continuous" or "nextColumn")&&(previous.Format!=format||previous.HeaderDistance!=header||
-                    previous.FooterDistance!=footer||previous.TitlePage||title||number is not null||
-                    previous.PageNumberFormat!=numberFormat||!previous.Semantic.RunningStories.SequenceEqual(source.RunningStories)))
+                if(previous is not null&&(start is "continuous" or "nextColumn")&&
+                    (previous.Format.Width!=format.Width||previous.Format.Height!=format.Height||
+                    (start=="nextColumn"&&previous.Format!=format)||previous.MirrorMargins!=mirror||
+                    (!source.RunningStories.IsEmpty&&(previous.HeaderDistance!=header||previous.FooterDistance!=footer))||
+                    previous.TitlePage||title||number is not null||previous.PageNumberFormat!=numberFormat||
+                    !previous.Semantic.RunningStories.Select(r=>(r.Kind,r.Variant,r.Reference.TargetId))
+                        .SequenceEqual(source.RunningStories.Select(r=>(r.Kind,r.Variant,r.Reference.TargetId)))))
                     Refuse("PAGE_CONTINUOUS_INCOMPATIBLE","Les régions ou histoires de la section changent lors d’une transition continue.");
                 if(previous is not null&&start=="nextColumn"&&
                     !SameColumns(previous.ColumnLayout,columnLayout))

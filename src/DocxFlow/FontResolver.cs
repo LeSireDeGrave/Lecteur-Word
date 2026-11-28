@@ -110,7 +110,9 @@ public static class FontResolver
             if(frozen is null||frozen.FamilyName!=face.FamilyName||frozen.FontWeight!=face.FontWeight||frozen.FontSlant!=face.FontSlant)return cache[key]=null;
             bytesTotal+=bytes.Length;
             string hash=Convert.ToHexStringLower(SHA256.HashData(bytes));
-            return cache[key]=new(family,frozen.FamilyName,"installed",true,frozen.FontWeight,frozen.FontSlant.ToString(),hash,index,"checked","Face Linux chargée et figée pour ce document."){Data=new(bytes,index,hash)};
+            string reason = OperatingSystem.IsWindows() ? "Face Windows chargée et figée pour ce document."
+                : "Face Linux chargée et figée pour ce document.";
+            return cache[key]=new(family,frozen.FamilyName,"installed",true,frozen.FontWeight,frozen.FontSlant.ToString(),hash,index,"checked",reason){Data=new(bytes,index,hash)};
         }
         internal FontResolution Bundled(bool bold,bool italic)
         {
@@ -143,7 +145,8 @@ public static class FontResolver
             if(!themeMissing)
                 foreach(var face in EmbeddedFaces(family,bold,italic))
                     if(CoversText(face))return face with{RequestedFamily=family};
-            string reason=themeMissing?"Référence de thème non résolue.":candidate is not null?"La face demandée ne couvre pas les caractères du segment.":IsInstalled(family)?"La face demandée n’est pas exploitable sans transformation silencieuse.":"Famille demandée absente de Linux.";
+            string missing = OperatingSystem.IsWindows() ? "Famille demandée absente de Windows." : "Famille demandée absente de Linux.";
+            string reason=themeMissing?"Référence de thème non résolue.":candidate is not null?"La face demandée ne couvre pas les caractères du segment.":IsInstalled(family)?"La face demandée n’est pas exploitable sans transformation silencieuse.":missing;
             string kind=documentFonts.Declarations.FirstOrDefault(d=>d.Family.Equals(family,StringComparison.OrdinalIgnoreCase))?.Classification??"";
             string[] fallbacks=FallbackFamilies(family,kind);
             foreach(string fallback in fallbacks)

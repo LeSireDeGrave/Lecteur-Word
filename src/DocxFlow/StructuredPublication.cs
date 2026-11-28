@@ -9,7 +9,7 @@ using LecteurWord.DocxCore;
 namespace LecteurWord.Flow;
 
 internal sealed partial class StructuredPublication(PublicationSource source,ExportFormat format,CancellationToken token,
-    bool useCover=false,PublicationCover? selectedCover=null,PublicationPolicy policy=PublicationPolicy.Compatible)
+    bool useCover=false,PublicationCover? selectedCover=null,PublicationPolicy policy=PublicationPolicy.Compatible,bool textOnly=false)
 {
     internal const string HtmlNamespace="http://www.w3.org/1999/xhtml";
     internal static readonly XNamespace Html=HtmlNamespace, Epub="http://www.idpf.org/2007/ops",
@@ -74,6 +74,7 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         .SelectMany(p=>p.DisplayLines.SelectMany(l=>l.Images)).GroupBy(i=>i.RunId,StringComparer.Ordinal)
         .ToDictionary(g=>g.Key,g=>g.First().Image,StringComparer.Ordinal);
     bool Odt=>format==ExportFormat.Odt;
+    bool Markdown=>format==ExportFormat.Markdown;
     internal PublicationMetadata Metadata=>source.Metadata;
     internal SemanticDocument Model=>model;
 
@@ -113,11 +114,11 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         if(!Odt&&snapshot.Sections.Length>0)
             Issue("EXPORT_REFLOW_PAPER",model.Source(body.RootId),"La publication s’adapte au support de lecture.",false);
         PrepareOdtComments();
-        var auxiliary=Odt?BuildOdtPageStyles():BuildReflowStories(format==ExportFormat.Epub3);
+        var auxiliary=Odt?BuildOdtPageStyles():BuildReflowStories(format==ExportFormat.Epub3||Markdown);
         foreach(var issue in snapshot.Typography!.Diagnostics.Where(i=>i.Code is "TEXT_PROPERTY_PARTIAL" or "TEXT_VISIBILITY_UNRESOLVED" or
             "TEXT_HIDDEN_CONTROL_UNQUALIFIED" or "TEXT_STORY_UNQUALIFIED"))
         {
-            if(issue.Code is "TEXT_PROPERTY_PARTIAL" or "TEXT_STORY_UNQUALIFIED")
+            if(Markdown||issue.Code is "TEXT_PROPERTY_PARTIAL" or "TEXT_STORY_UNQUALIFIED")
                 Reserve(issue.Code,issue.Source,issue.Message+" La restitution de cet élément source est partielle.");
             else AddIssue(issue.Code,issue.Source,issue.Message,true);
         }
@@ -151,7 +152,8 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         for(string? parent=model.ParentId(id);parent is not null;parent=model.ParentId(parent))
             if(model.Element(parent).Kind is SemanticKind.Property or SemanticKind.Section||
                 model.Element(parent).Kind==SemanticKind.Drawing&&
-                    (placedImages.ContainsKey(parent)||floatingObjects.ContainsKey(parent)||odtFloatingIds.Contains(parent)))return true;
+                    (placedImages.ContainsKey(parent)||sourceImages.ContainsKey(parent)||
+                    floatingObjects.ContainsKey(parent)||odtFloatingIds.Contains(parent)))return true;
         return false;
     }
 
@@ -177,8 +179,15 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         var all=tokens[paragraph].ToArray();
         var fields=fieldsByParagraph[paragraph];
         var replaced=new HashSet<string>(StringComparer.Ordinal);
+        long baselineOffset=0;
         foreach(var field in fields)
         {
+            if(source.Inspection.Manifest.Format=="legacyDoc"&&PageFieldSyntax.IsBinaryEmbedPreview(model,field))
+            {
+                Reserve("EXPORT_DOC_EMBED_PREVIEW",model.Source(field.Id),
+                    "Le champ EMBED est représenté par son aperçu enregistré. L’objet incorporé reste dans le DOC.");
+                continue;
+            }
             if(TryStructuredField(field,all,parts,replaced))
             {
                 continue;
@@ -205,13 +214,19 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
             {
                 switch(item.Control)
                 {
+                    case "Advance":
+                        if(item.Advance is {AbsoluteY:false,Vertical:{} shift})
+                            baselineOffset=checked(baselineOffset+shift);
+                        continue;
                     case "Tab":value="\t";break;
                     case "SoftHyphen":value="\u00ad";break;
                     case "NoBreakHyphen":value="\u2011";break;
                     case "Break":
+                        baselineOffset=0;
                         if(model.Attribute(item.Source.NodeId,"type") is null or "textWrapping")value="\n";
                         else if(Odt&&model.Attribute(item.Source.NodeId,"type")=="page")
                             parts.Add((model.Element(item.Source.NodeId).Order,new(item.Source,null,null,null,Field:"BREAK")));
+                        else if(Markdown)continue;
                         else if(format==ExportFormat.Epub3&&model.Attribute(item.Source.NodeId,"type") is ("page" or "column"))
                         {
                             Issue("EXPORT_EPUB_REFLOW_BREAK",item.Source,"Le saut de feuille ou de colonne est adapté à la lecture continue.",false);
@@ -226,7 +241,13 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
                         }
                         break;
                     case "Drawing":
-                        if(Odt&&NativeOdtFrames(item.Source.NodeId).Length>0)
+                        if(Markdown&&textOnly)
+                        {
+                            foreach(var story in MarkdownObjectStories(item.Source.NodeId))
+                                parts.Add((model.Element(item.Source.NodeId).Order,new(item.Source,null,null,null,RecoveredStory:story)));
+                            OmitMarkdownDrawing(item.Source);
+                        }
+                        else if(Odt&&NativeOdtFrames(item.Source.NodeId).Length>0)
                             parts.Add((model.Element(item.Source.NodeId).Order,new(item.Source,null,null,null,Field:"FLOAT")));
                         else if(reflowStory&&!Odt&&IsDecorativeDrawing(item.Source.NodeId))
                             Issue("EXPORT_EPUB_DECORATION",item.Source,"Le décor récurrent est écarté de la lecture continue.",false);
@@ -235,8 +256,13 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
                             parts.AddRange(ReflowDrawing(item.Source,link,drawing).Select(inline=>(model.Element(item.Source.NodeId).Order,inline)));
                         else if(ConvertObject(item.Source.NodeId) is {} image&&AssetFor(image) is not null)
                         {
+                            if(sourceImages.ContainsKey(item.Source.NodeId)&&!placedImages.ContainsKey(item.Source.NodeId))
+                                Reserve("EXPORT_OBJECT_SOURCE_PREVIEW",item.Source,
+                                    "La représentation graphique vérifiée dans la source est intégrée à son emplacement dans le flux.");
                             if(image.ResourceId.StartsWith("publication:",StringComparison.Ordinal))
                                 Reserve("EXPORT_OBJECT_RASTER",item.Source,"L’objet garde sa représentation graphique. Ses composants ne sont plus éditables.");
+                            if(image.PublicationVector is not null)
+                                Reserve("EXPORT_OBJECT_OUTLINED",item.Source,"Le groupe conserve ses formes en SVG. Ses textes sont tracés et ne sont plus éditables.");
                             if(floatingObjects.ContainsKey(item.Source.NodeId))
                                 Reserve("EXPORT_OBJECT_FLOW",item.Source,"L’objet est rapproché de son ancre dans le flux de lecture. Son habillage peut changer.");
                             parts.Add((model.Element(item.Source.NodeId).Order,new(item.Source,null,null,null,Link:link,Image:image)));
@@ -246,6 +272,12 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
                             Reserve("EXPORT_TEXT_FRAME_TEXT",item.Source,
                                 "Le texte de la zone est repris dans le flux éditable. Le cadre et sa mise en page ne sont pas reproduits.");
                             parts.Add((model.Element(item.Source.NodeId).Order,new(item.Source,null,null,null,RecoveredStory:story)));
+                        }
+                        else if(Markdown)
+                        {
+                            OmitMarkdownDrawing(item.Source);
+                            parts.Add((model.Element(item.Source.NodeId).Order,new(item.Source,
+                                "[Illustration indisponible / Illustration unavailable]",null,null)));
                         }
                         else Issue("EXPORT_DRAWING_UNSUPPORTED",item.Source,"Dessin, graphique ou équation sans restitution vérifiée. Consultez cet objet dans le DOCX.");
                         continue;
@@ -279,8 +311,12 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
                 Reserve("EXPORT_STYLE_UNSUPPORTED",item.Source,"Le texte reste éditable. Certains effets de caractère sont adaptés.");
             if(font is {Status:"substituted"}||font is not null&&font.RequestedFamily!=font.UsedFamily)
                 Feature("font-substitution",PublicationRetention.Structured,item.Source.Location,"Nom de la face résolue, sans copie de police dans les formats éditables.");
-            parts.Add((model.Element(item.Source.NodeId).Order,new(item.Source,value,item.Style,font,Link:link)));
+            var outputStyle=item.Style;
+            if(outputStyle is not null&&baselineOffset!=0&&format!=ExportFormat.Nova)
+                outputStyle=outputStyle with{BaselineShift=outputStyle.BaselineShift-PageComposer.Points(baselineOffset)};
+            parts.Add((model.Element(item.Source.NodeId).Order,new(item.Source,value,outputStyle,font,Link:link)));
         }
+        if(Markdown)AddMarkdownMath(paragraph,parts);
         return parts.OrderBy(p=>p.Index).Select(p=>p.Item).ToArray();
     }
 
@@ -306,10 +342,11 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         return null;
     }
 
-    internal XElement[] Blocks(IEnumerable<string> ids)
+    internal XElement[] Blocks(IEnumerable<string> ids,OdtBreakFlow? sectionFlow=null)
     {
         var result=new List<XElement>();
         var lists=new List<(string Sequence,int Level,string Style,XElement Container)>();
+        var breaks=Odt?sectionFlow??new OdtBreakFlow():null;
         foreach(string id in ids)
         {
             token.ThrowIfCancellationRequested();
@@ -317,7 +354,12 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
             if(element.Kind==SemanticKind.Table)
             {
                 lists.Clear();
-                if(tables.TryGetValue(id,out var table))result.Add(BuildTable(table));
+                if(tables.TryGetValue(id,out var table))
+                {
+                    var grid=BuildTable(table);
+                    if(breaks is not null)PlaceOdtBreaks(breaks,result,grid,Table+"style-name","table");
+                    result.Add(grid);
+                }
                 else Issue("EXPORT_TABLE_UNQUALIFIED",model.Source(id),"Géométrie ou fusion de tableau hors profil structuré.");
                 continue;
             }
@@ -327,11 +369,12 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
                 continue;
             }
             var paragraph=Paragraph(id);
-            var markup=BuildParagraph(id,paragraph);
+            XElement[] fragments=breaks is null?[BuildParagraph(id,paragraph,ReadInlines(id))]:BuildOdtParagraphs(id,paragraph,breaks);
+            if(fragments.Length==0)continue;
             if(paragraph?.List is not {} label||label.Text.Length==0)
             {
                 lists.Clear();
-                result.Add(markup);
+                result.AddRange(fragments);
                 continue;
             }
             var format=ListFormat(label,paragraph.Id);
@@ -362,18 +405,19 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
                 lists.Add((label.NumId,label.Level,style,container));
             }
 
-            var entry=new XElement(Odt?Text+"list-item":Html+"li",markup);
+            var entry=new XElement(Odt?Text+"list-item":Html+"li",fragments);
             if(index>0&&!custom&&number.Length>0)entry.SetAttributeValue(Odt?Text+"start-value":"value",index);
             if(custom)
             {
                 var marker=Odt?new XElement(Text+"span",OdtText(display+(label.Suffix=="nothing"?"":" "))):
                     new XElement(Html+"span",display+(label.Suffix=="nothing"?"":" "));
-                markup.AddFirst(marker);
+                fragments[0].AddFirst(marker);
                 Issue("EXPORT_LIST_LABEL_LITERAL",model.Source(id),"La liste reste structurée et son libellé est conservé comme texte éditable.",false);
             }
             lists[^1].Container.Add(entry);
             Feature("lists",PublicationRetention.Native,label.Source,"Listes structurées, niveaux et libellés.");
         }
+        if(breaks is not null&&sectionFlow is null)FinishOdtBreaks(breaks,result);
         return result.ToArray();
     }
 
@@ -428,38 +472,29 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         return name;
     }
 
-    XElement BuildParagraph(string id,LayoutParagraph? paragraph)
+    XElement BuildParagraph(string id,LayoutParagraph? paragraph,IReadOnlyList<Inline> parts,
+        bool continuation=false,bool splitAfter=false,bool compactBlank=false)
     {
-        int level=Math.Clamp(paragraph?.Properties.Heading??0,0,9);
+        int level=continuation?0:Math.Clamp(paragraph?.Properties.Heading??0,0,9);
         string tag=level>0?"h"+Math.Min(level,6).ToString(CultureInfo.InvariantCulture):"p";
         var block=new XElement(Odt?Text+(level>0?"h":"p"):Html+tag);
         if(Odt&&level>0)block.SetAttributeValue(Text+"outline-level",level);
         if(!Odt)
         {
             block.SetAttributeValue("id",Id(id));
+            if(Markdown&&paragraph is {} sourceParagraph&&IsMarkdownQuote(sourceParagraph))
+                block.SetAttributeValue("data-quote","true");
             if(level>6)block.SetAttributeValue("aria-level",level);
         }
-        var parts=ReadInlines(id);
-        bool leadingBreak=parts.FirstOrDefault()?.Field=="BREAK";
         if(!Odt&&parts.Any(p=>p.Value is {} value&&(value.Contains('\t')||value.Contains('\n')||value.All(char.IsWhiteSpace))))
             block.SetAttributeValue(XNamespace.Xml+"space","preserve");
         string? plainTitle=level>0?string.Concat(parts.Select(x=>x.Value)).Trim():null;
         if(!string.IsNullOrEmpty(plainTitle))Headings.Add((Id(id),level,plainTitle));
-        if(paragraph is {} layout)ApplyParagraph(block,layout,leadingBreak);
+        if(paragraph is {} layout)ApplyParagraph(block,layout,continuation,splitAfter,compactBlank);
         XElement? flow=null;
         var current=block;
         foreach(var item in parts)
         {
-            if(item.Field=="BREAK")
-            {
-                // A mid-paragraph page break cannot be mapped to an ODF paragraph property.
-                if(!leadingBreak||item!=parts[0])
-                {
-                    Reserve("EXPORT_ODT_INLINE_PAGE_BREAK",item.Source,"Le saut interne est conservé comme coupure de ligne dans le paragraphe éditable.");
-                    block.Add(new XElement(Text+"line-break"));
-                }
-                continue;
-            }
             if(item.Field=="FLOAT"){AppendOdtDrawing(block,item.Source);continue;}
             if(item.TextFrame is not null||item.RecoveredStory is not null)
             {
@@ -495,7 +530,7 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         return flow;
     }
 
-    void ApplyParagraph(XElement node,LayoutParagraph paragraph,bool leadingBreak)
+    void ApplyParagraph(XElement node,LayoutParagraph paragraph,bool continuation,bool splitAfter,bool compactBlank)
     {
         var p=paragraph.Properties;
         if(!Odt)
@@ -509,37 +544,44 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         }
         var props=new XElement(Style+"paragraph-properties",new XAttribute(Fo+"text-align",Alignment(p.Alignment)),
             new XAttribute(Fo+"margin-left",Pt(p.Left)),new XAttribute(Fo+"margin-right",Pt(p.Right)),
-            new XAttribute(Fo+"text-indent",Pt(p.FirstLine)),new XAttribute(Fo+"margin-top",Pt(p.Before)),
-            new XAttribute(Fo+"margin-bottom",Pt(p.After)));
-        int? master=OdtMasterFor(paragraph.Id);
-        if(master is int numberForBreak&&odtPageBreaks.Contains(numberForBreak)||p.PageBreakBefore||leadingBreak)
+            new XAttribute(Fo+"text-indent",Pt(continuation?0:p.FirstLine)),
+            new XAttribute(Fo+"margin-top",Pt(continuation||compactBlank?0:p.Before)),
+            new XAttribute(Fo+"margin-bottom",Pt(splitAfter||compactBlank?0:p.After)));
+        int? master=continuation?null:OdtMasterFor(paragraph.Id);
+        if(master is int numberForBreak&&odtPageBreaks.Contains(numberForBreak)||!continuation&&p.PageBreakBefore)
             props.SetAttributeValue(Fo+"break-before","page");
         if(master is {} section&&snapshot.Sections[section-1].PageNumberStart is int number)
             props.SetAttributeValue(Style+"page-number",number);
-        if(p.KeepNext)props.SetAttributeValue(Fo+"keep-with-next","always");
+        if(p.KeepNext&&!splitAfter)props.SetAttributeValue(Fo+"keep-with-next","always");
         if(p.KeepLines)props.SetAttributeValue(Fo+"keep-together","always");
-        if(p.LineRule=="auto")props.SetAttributeValue(Fo+"line-height",Num(p.Line/240*100)+"%");
-        if(p.LineRule=="exact")props.SetAttributeValue(Fo+"line-height",Pt(p.Line/20));
-        if(p.LineRule=="atLeast")props.SetAttributeValue(Style+"line-height-at-least",Pt(p.Line/20));
+        props.SetAttributeValue(Fo+"orphans",p.Widow?2:1);
+        props.SetAttributeValue(Fo+"widows",p.Widow?2:1);
+        if(p.ContextualSpacing)props.SetAttributeValue(Style+"contextual-spacing","true");
+        if(compactBlank)props.SetAttributeValue(Fo+"line-height","0.05pt");
+        else if(p.LineRule=="auto")props.SetAttributeValue(Fo+"line-height",Num(p.Line/240*100)+"%");
+        else if(p.LineRule=="exact")props.SetAttributeValue(Fo+"line-height",Pt(p.Line/20));
+        else if(p.LineRule=="atLeast")props.SetAttributeValue(Style+"line-height-at-least",Pt(p.Line/20));
         if(p.Tabs.Count>0)props.Add(new XElement(Style+"tab-stops",p.Tabs.Select(tab=>
             new XElement(Style+"tab-stop",new XAttribute(Style+"position",Pt(tab.Position)),
                 new XAttribute(Style+"type",tab.Alignment switch{"center"=>"center","right"=>"right","decimal"=>"char",_=>"left"})))));
         if(shaped.GetValueOrDefault(paragraph.Id)?.RightToLeft==true)props.SetAttributeValue(Style+"writing-mode","rl-tb");
         if(p.Shading is {} shade)props.SetAttributeValue(Fo+"background-color","#"+shade.Color);
         foreach(var (edge,rule) in new[]{("top",p.TopBorder),("right",p.RightBorder),("bottom",p.BottomBorder),("left",p.LeftBorder)})
-            if(rule is not null)
+            if(rule is not null&&!(continuation&&edge=="top"||splitAfter&&edge=="bottom"))
             {
                 props.SetAttributeValue(Fo+("border-"+edge),Pt(rule.Width)+" solid #"+rule.Color);
                 props.SetAttributeValue(Fo+("padding-"+edge),Pt(rule.Space));
             }
+        var mark=shaped.GetValueOrDefault(paragraph.Id)?.MarkStyle;
         node.SetAttributeValue(Text+"style-name",Register("paragraph",props,master is {} index?OdtMasterName(index):null,
-            NamedOdtStyle(paragraph)));
+            NamedOdtStyle(paragraph),mark is null?null:OdtStyle(mark,mark.Slots.Ascii is {Theme:false} font?font.Value:null)));
     }
 
     XNode? WriteInline(Inline item)
     {
         if(item.Anchor is {} anchor)return Odt?new XElement(Text+"bookmark-start",new XAttribute(Text+"name",anchor)):
             new XElement(Html+"span",new XAttribute("id",anchor));
+        if(Markdown&&item.Field=="MARKDOWN_MATH")return new XElement(Html+"span",new XAttribute("data-math","true"),item.Value);
         if(item.AnchorEnd is {} end&&Odt)
         {
             var origin=bookmarkStarts[(model.Element(item.Source.NodeId).StoryId,end)].Take(2).ToArray();
@@ -590,6 +632,7 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
                     if(style.Language!="und")span.SetAttributeValue(XNamespace.Xml+"lang",style.Language);
                     if(style.RightToLeft)span.SetAttributeValue("dir","rtl");
                 }
+                if(Markdown&&MarkdownStrike(item.Source.NodeId))span.SetAttributeValue("data-strike","true");
                 content=span;
             }
         }
@@ -627,6 +670,12 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         }
         string ordinal=(notes.Count(n=>n.End==end)+1).ToString(CultureInfo.InvariantCulture);
         string label=NoteLabel(item.Source.NodeId)??ordinal;
+        if(Odt)
+        {
+            var owner=ParagraphOf(model,item.Source.NodeId);
+            var geometry=(owner is not null?Paragraph(owner)?.Geometry:null)??snapshot.Sections.FirstOrDefault()?.Format;
+            if(geometry is not null)LoadStoryLayout(note.TargetId!,geometry);
+        }
         var blocks=Blocks(model.BlocksOf(note.TargetId!).Select(e=>e.Id));
         writtenNoteLabels.Add(id,label);
         notes.Add((id,end,label,blocks));
@@ -695,6 +744,12 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
             }
             body.Add(tr);
         }
+        if(Markdown&&grid.Descendants().Any(element=>((string?)element.Attribute("style"))?.Split(';').Any(
+            property=>property.StartsWith("color:",StringComparison.Ordinal)||
+                property.StartsWith("background-color:",StringComparison.Ordinal)||
+                property.StartsWith("border-",StringComparison.Ordinal))==true))
+            Reserve("EXPORT_MARKDOWN_TABLE_APPEARANCE",table.Source,
+                "Markdown conserve le contenu et la structure du tableau. Les couleurs et les bordures ne sont pas reprises.");
         Feature("tables",PublicationRetention.Native,table.Source,"Tableau éditable, fusions et propriétés de cellules.");
         Represent(table.Id);
         return grid;
@@ -708,7 +763,7 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         string extension,mime;
         if(VectorImage(image))
         {
-            bytes=Encoding.UTF8.GetBytes(PublicationSvg.Encode(image));
+            bytes=image.PublicationVector??Encoding.UTF8.GetBytes(PublicationSvg.Encode(image));
             extension="svg";mime="image/svg+xml";
             Feature("vectors",PublicationRetention.Vector,image.Source,"Chemins et texte transmis en SVG.");
         }
@@ -768,15 +823,19 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
         if(seen.Add((kind,null)))Features.Add(new(kind,retention,location,detail));
     }
 
-    internal string Register(string family,XElement properties,string? master=null,string? parent=null)
+    internal string Register(string family,XElement properties,string? master=null,string? parent=null,
+        XElement? textProperties=null)
     {
-        var signature=new XElement("signature",new XAttribute("master",master??""),new XAttribute("parent",parent??""),new XElement(properties));
+        var signature=new XElement("signature",new XAttribute("master",master??""),new XAttribute("parent",parent??""),
+            new XElement(properties),textProperties is null?null:new XElement(textProperties));
         if(styles.TryGetValue((family,signature),out var id))return id;
         string name="Lw"+styles.Count.ToString(CultureInfo.InvariantCulture);
         styles.Add((family,signature),name);
-        Automatic.Add(new XElement(Style+"style",new XAttribute(Style+"family",family),new XAttribute(Style+"name",name),
+        var style=new XElement(Style+"style",new XAttribute(Style+"family",family),new XAttribute(Style+"name",name),
             master is null?null:new XAttribute(Style+"master-page-name",master),
-            parent is null?null:new XAttribute(Style+"parent-style-name",parent),properties));
+            parent is null?null:new XAttribute(Style+"parent-style-name",parent),properties,textProperties);
+        Automatic.Add(style);
+        if(Odt&&family is "paragraph" or "table")odtStylesByName.Add(name,style);
         return name;
     }
 
@@ -798,7 +857,15 @@ internal sealed partial class StructuredPublication(PublicationSource source,Exp
     internal static string Num(float n)=>n.ToString("0.#####",CultureInfo.InvariantCulture);
     internal static string Pt(float n)=>Num(n)+"pt";
     internal static string Alignment(string a)=>a switch{"center"=>"center","right"=>"right","both" or "justify"=>"justify",_=>"left"};
-    static string Border(LayoutBorder border)=>Pt(border.Width)+" "+(border.Style=="double"?"double":"solid")+" #"+border.Color;
+    static string Border(LayoutBorder border)
+    {
+        string style=border.Style switch
+        {
+            "double" or "dotted" or "dashed"=>border.Style,
+            _=>"solid"
+        };
+        return Pt(border.Width)+" "+style+" #"+border.Color;
+    }
     static IEnumerable<(string Edge,LayoutBorder? Border)> Borders(CellBorders b)=>
         [("top",b.Top),("right",b.Right),("bottom",b.Bottom),("left",b.Left)];
 

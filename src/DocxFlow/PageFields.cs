@@ -66,6 +66,11 @@ internal sealed record PageFieldSyntax(string? Bookmark,bool Hyperlink,bool Rela
     internal static bool ValidFlags(SemanticDocument model,SemanticField field)=>
         ValidFlag(model.Attribute(field.Id,"dirty"))&&ValidFlag(model.Attribute(field.Id,"fldLock"));
 
+    internal static bool IsBinaryEmbedPreview(SemanticDocument model,SemanticField field) =>
+        field is {Command:"EMBED",StructureVerified:true,ParentFieldId:null,SeparatorId:not null,EndId:not null}&&
+        ValidFlags(model,field)&&Instruction(model,field)?.Trim().Equals("EMBED",StringComparison.OrdinalIgnoreCase)==true&&
+        field.StoredResultIds is [var drawing]&&model.Element(drawing).Kind==SemanticKind.Drawing;
+
     static bool ValidFlag(string? value)=>value is null or "0" or "1" or "true" or "false" or "on" or "off";
 
     internal static string? Instruction(SemanticDocument model,SemanticField field)

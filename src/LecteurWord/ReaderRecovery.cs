@@ -220,6 +220,10 @@ public sealed partial class ReaderWindow
     {
         var dialog = PlatformDialog(T("Aide et récupération","Help and recovery"), 480, 405);
         var panel = DialogStack(dialog);
+        panel.Children.Add(DialogText(T("Dans Exporter, choisissez Markdown (.md) pour obtenir du texte structuré avec ou sans illustrations.",
+            "In Export, choose Markdown (.md) for structured text with or without illustrations.")));
+        panel.Children.Add(DialogText(T("Ouvrez un DOC ou un DOCX avec Ctrl+O ou par glisser-déposer. Ctrl+W revient à l’accueil.",
+            "Open DOC or DOCX with Ctrl+O or drag and drop. Ctrl+W returns to the home screen.")));
         if (activeDocumentPath is null && resumeCandidate is { Document: {} path } candidate && recovery?.BlockedDocument != path)
         {
             AsyncButton(panel,T("Reprendre la dernière lecture","Resume last reading"), async () =>

@@ -135,6 +135,18 @@ internal sealed class ReaderAppearance
         HeaderState(":pressed", "Reader.HeaderPressed", HeaderInk);
         HeaderState(":disabled", "Reader.Transparent", HeaderMuted);
 
+        HomeState("", Stage);
+        HomeState(":pointerover", "SystemControlHighlightListLowBrush");
+        HomeState(":pressed", "SystemControlHighlightListMediumBrush");
+
+        void HomeState(string state,string surface) =>
+            styles.Add(new Style(s => (state.Length==0?s.OfType<Button>().Class("reader-word-home")
+                : s.OfType<Button>().Class("reader-word-home").Class(state)).Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
+            {
+                Setters={new Setter(ContentPresenter.BackgroundProperty,new DynamicResourceExtension(surface)),
+                    new Setter(TextElement.ForegroundProperty,new DynamicResourceExtension(Ink))}
+            });
+
         void HeaderState(string state, string surface, string ink) =>
             styles.Add(new Style(s => (state.Length == 0 ? s.OfType<Button>().Class("reader-header")
                 : s.OfType<Button>().Class("reader-header").Class(state)).Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))

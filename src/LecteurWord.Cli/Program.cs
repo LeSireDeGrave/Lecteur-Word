@@ -21,14 +21,15 @@ if(args is ["capabilities"] or ["--help"] or ["--version"])
         applicationVersion=BuildReference.Current.Version,
         engineVersion=BuildReference.EngineVersion,
         build=BuildReference.Current.TechnicalIdentity(),
-        sourceFormats=new[]{"docx"},
-        formats=new[]{"pdf","odt","epub3","nova"},
+        sourceFormats=new[]{"doc","docx"},
+        formats=new[]{"pdf","odt","epub3","nova","markdown"},
+        markdownSourceFormats=new[]{"doc","docx"},
         policies=new[]{"compatible","complete"},
         novaVersion=NovaPublication.Version,
         novaVersions=BuildReference.NovaVersions,
-        usage="lecteur-word-cli convert --source <docx> --format <pdf|odt|epub3|nova> --output <file> [options]",
+        usage="lecteur-word-cli convert --source <doc|docx> --format <pdf|odt|epub3|nova|markdown> --output <file> [options]",
         options=new[]{$"--contract-version {contractVersion}",$"--nova-version {NovaPublication.Version}","--policy compatible|complete","--overwrite","--from-page n","--to-page n",
-            "--pdf-image-quality 1..101","--pdf-provenance","--cover <file>","--cover-first-image"}
+            "--pdf-image-quality 1..101","--pdf-provenance","--cover <file>","--cover-first-image","--markdown-text-only","--markdown-yaml"}
     });
     return 0;
 }
@@ -53,7 +54,7 @@ try
     if(cli.CoverPath is {} coverPath)
     {
         Progress("cover",0,1);
-        using var cover=File.OpenRead(coverPath);
+        using var cover=InputFile.Read(coverPath);
         if(cover.Length>PublicationCover.MaxBytes)return Failure(Refused,"EXPORT_COVER_SIZE");
         byte[] data=new byte[PublicationCover.MaxBytes+1];
         int length=0;
@@ -69,7 +70,7 @@ try
     }
 
     Progress("inspect",0,1);
-    var inspected=DocumentInspector.InspectDocument(actualSource,cancellationToken:token);
+    var inspected=DocumentInspector.InspectReaderDocument(actualSource,new(),token);
     manifest=inspected.Manifest;
     token.ThrowIfCancellationRequested();
     if(!manifest.InspectionComplete)
@@ -96,6 +97,7 @@ try
     Event("result",new
     {
         exitCode=0,code="OK",status=Status(plan.Status),output=destination,profile=plan.Profile,
+        resources=prepared.Markdown?.Resources.Count>0?MarkdownPublication.ResourceDirectory(destination):null,
         sourceSha256=input.SourceHash,pages=input.Pages.Count,issues=plan.Issues,reservations=plan.Reservations,
         inspectionDiagnostics=manifest.Diagnostics
     });
@@ -123,7 +125,9 @@ void Cancel(PosixSignalContext context){context.Cancel=true;cancellation.Cancel(
 static string Status(PublicationStatus status)=>status.ToString().ToLowerInvariant();
 static string PhysicalPath(FileSystemInfo entry)
 {
-    var target=entry.ResolveLinkTarget(returnFinalTarget:true)??entry;
+    // Windows volume roots cannot be queried with ResolveLinkTarget. Only a reparse point may resolve to a target.
+    var target=OperatingSystem.IsWindows()&&(entry.Attributes&FileAttributes.ReparsePoint)==0
+        ? entry : entry.ResolveLinkTarget(returnFinalTarget:true)??entry;
     string? parent=Path.GetDirectoryName(target.FullName);
     return parent is null?target.FullName:Path.Combine(PhysicalPath(new DirectoryInfo(parent)),target.Name);
 }

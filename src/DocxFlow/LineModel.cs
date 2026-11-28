@@ -15,6 +15,7 @@ internal readonly record struct LineRegion(string Id,long Left,long Width)
     internal bool AllowHorizontalOverflow {get;init;}
     internal long CenteredImageOverhang {get;init;}
     internal long? PaperRight {get;init;}
+    internal bool EmergencyCellWrap {get;init;}
 }
 internal readonly record struct LineRequest(string ParagraphId,string StoryId,int Index,int ContextStart);
 internal readonly record struct LineResume(int ContextStart,int Index,int ConsecutiveHyphens,bool TerminalMark);
@@ -29,22 +30,32 @@ internal sealed record LineProperties(LineAlignment Alignment,long Left,long Rig
 }
 
 internal sealed record LineHyphenation(SemanticSource Source,long Zone,int ConsecutiveLimit,bool SuppressCaps,
-    string? CompatibilityLimitation);
+    string? CompatibilityLimitation)
+{
+    internal bool KeepLineAtTrackBottom {get;init;}
+}
 
 internal sealed record LinePart(Utf16Span ContextRange,TextFragment? Fragment,TextControl? Control,string? Limitation)
 {
     internal string? Text=>Fragment?.Text;
 }
 internal readonly record struct LinePlacement(int Part,int Cluster,long X,long GlyphOriginX,long GlyphOriginY,
-    long AdvanceX,long AdvanceY,long ExtraAfter);
+    long AdvanceX,long AdvanceY,long ExtraAfter)
+{
+    internal long BaselineOffset {get;init;}
+}
 internal sealed record LineDecoration(string Kind,TextFragment Fragment,long X,long Step,int Count,SemanticSource Cause)
 {
     internal string? ResultId {get;init;}
+    internal long Y {get;init;}
 }
 internal sealed record LineTabPlacement(SemanticSource Source,LineTabStop Stop,long From,long To);
 internal sealed record MeasuredListMarker(ListLabel Label,LineProperties Properties,TextStyle Style,
     LineDecoration? Decoration,long? X,long? TextStart,LineTabStop? Tab,ImmutableArray<FlowIssue> Issues);
-internal readonly record struct LineInlineBox(SemanticSource Source,long X,long Width,long Height,InlineImage Image);
+internal readonly record struct LineInlineBox(SemanticSource Source,long X,long Width,long Height,InlineImage Image)
+{
+    internal long Y {get;init;}
+}
 internal readonly record struct LineUnderline(SemanticSource Source,TextInk Ink,string Color);
 internal sealed record ComposedLine(string ParagraphId,string StoryId,SemanticSource ParagraphSource,int Index,
     LineRegion Region,long ContentLeft,long ContentRight,Utf16Span ContextRange,LineCutKind Cut,
@@ -63,6 +74,7 @@ internal sealed record ComposedLine(string ParagraphId,string StoryId,SemanticSo
             (d.Kind!="noteNumber"||d.Fragment.Style.Underline is not ("single" or "double")));
     internal MeasuredListMarker? ListMarker {get;init;}
     internal GeneratedTocRow? TocRow {get;init;}
+    internal bool EmergencyWrapped {get;init;}
 }
 internal sealed record ComposedLines(TypographyDocument Typography,ImmutableArray<ComposedLine> Lines,LinePerformance Performance);
 internal sealed record LinePerformance(double SegmentationMs,double CompositionMs,double ShapeMs,int Reshaped,int ShapeHits,

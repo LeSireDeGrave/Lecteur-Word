@@ -7,11 +7,28 @@ namespace LecteurWord.Flow;
 internal readonly record struct RelativeDrawingValue(string Reference,float Fraction);
 internal sealed record RunningDrawingNode(SourceLocation Source,SourceLocation? Fallback,PageRect Box,
     PageRect? ChildSpace,ImmutableArray<RunningDrawingNode> Children,string? StoryId,ImageInsets Insets,
-    string TextAnchor,uint? Fill,FrameStroke? Stroke);
+    string TextAnchor,uint? Fill,FrameStroke? Stroke)
+{
+    internal string Primitive {get;init;}="rectangle";
+    internal bool FlipX {get;init;}
+    internal bool FlipY {get;init;}
+    internal bool WrapText {get;init;}=true;
+}
 internal sealed record RunningDrawingWrap(string Kind,string Side,ImageInsets Distances);
 internal sealed record RunningDrawing(RunningDrawingNode Root,RelativeDrawingValue? X,RelativeDrawingValue? Y,
     RelativeDrawingValue? Width,RelativeDrawingValue? Height,RunningDrawingWrap? Wrap,ImageInsets Effects)
 {
+    internal IEnumerable<string> Stories()
+    {
+        var pending=new Stack<RunningDrawingNode>();
+        pending.Push(Root);
+        while(pending.TryPop(out var node))
+        {
+            if(node.StoryId is {} story)yield return story;
+            foreach(var child in node.Children)pending.Push(child);
+        }
+    }
+
     internal (PageRect Box,FloatingTextFrame[] Leaves) Place(FloatingTextFrame anchor,PageGeometry page,int physicalPage)
     {
         float WidthOf(RelativeDrawingValue value)=>FloatingTextFrame.ReferenceSpan(page,physicalPage,value.Reference,true).Size;
@@ -48,7 +65,7 @@ internal sealed record RunningDrawing(RunningDrawingNode Root,RelativeDrawingVal
                 X=target.Left,Y=target.Top,Width=target.Width,Height=target.Height,
                 Left=node.Insets.Left,Top=node.Insets.Top,Right=node.Insets.Right,Bottom=node.Insets.Bottom,
                 Center=node.TextAnchor=="ctr",BottomAligned=node.TextAnchor=="b",Fill=node.Fill,Stroke=node.Stroke,
-                ChildOrder=order++
+                ChildOrder=order++,Primitive=node.Primitive,FlipX=node.FlipX,FlipY=node.FlipY,WrapText=node.WrapText
             };
         }
     }

@@ -27,6 +27,8 @@ public sealed partial class ReaderWindow
     double deckZoom;
     ReadingView deckView;
     bool updatingPages;
+    bool fittingPage;
+    readonly TextBox pageNumberInput=new(){Name="GoToPageNumber",Width=62,MaxLength=6,IsVisible=false};
     Vector? pageRevealOffset;
     ReadingView readingView=ReadingView.Unavailable;
     bool simplified=>readingView==ReadingView.Continuous;
@@ -63,7 +65,7 @@ public sealed partial class ReaderWindow
         double y=PageOffsetInPoints();
         string? anchor=before==ReadingView.Continuous?ContinuousAnchor():CurrentBodyAnchor();
         readingView=next;
-        fittingWidth=false;
+        fittingWidth=fittingPage=false;
         if(before==ReadingView.Continuous&&anchor is not null&&FindPageBlock(anchor) is {} location)
         {
             page=location.Index;
@@ -138,6 +140,54 @@ public sealed partial class ReaderWindow
         int left=index%2==1?index:index-1;
         return (left>=0?pages[left].Geometry.Width:pages[0].Geometry.Width)+
             (left+1<pages.Count?pages[left+1].Geometry.Width:0);
+    }
+
+    public void FitToPage()
+    {
+        if(CurrentPage==0)return;
+        double width=viewport.Viewport.Width>0?viewport.Viewport.Width:viewport.Bounds.Width;
+        double height=viewport.Viewport.Height>0?viewport.Viewport.Height:viewport.Bounds.Height;
+        if(width<=0||height<=0)return;
+        var pages=composition!.Pages;
+        double sheet=pages[page].Geometry.Height;
+        bool facing=readingView==ReadingView.FacingPages;
+        if(facing&&page>0)
+        {
+            int partner=page%2==1?page+1:page-1;
+            if(partner<pages.Count)sheet=Math.Max(sheet,pages[partner].Geometry.Height);
+        }
+        fittingWidth=false;fittingPage=true;
+        double horizontal=(width-2*PageInset-3-(facing?SpreadGutter:0))/PageWidthInPoints(page);
+        double vertical=(height-PageTop-PageBottom-PageNumberSpace)/sheet;
+        ApplyPageZoom(Math.Min(horizontal,vertical)/PointsToDip);
+    }
+
+    void InitializePageNumberInput()
+    {
+        pageNumberInput.KeyDown+=(_,e)=>
+        {
+            if(e.Key!=Key.Enter||CurrentPage==0)return;
+            e.Handled=true;
+            if(int.TryParse(pageNumberInput.Text,System.Globalization.NumberStyles.None,uiCulture,out int number)&&
+                number>0&&number<=composition!.Pages.Count)
+            {
+                GoToPage(number-1);
+                pageNumberInput.Text=CurrentPage.ToString(uiCulture);
+            }
+            else status.Text=LocalFormat("pages.invalid-number","Saisissez un numéro de page de 1 à {0}.",
+                "Enter a page number from 1 to {0}.",composition!.Pages.Count);
+        };
+        pageNumberInput.LostFocus+=(_,_)=>pageNumberInput.Text=CurrentPage>0?CurrentPage.ToString(uiCulture):"";
+        pageActions.Children.Add(pageNumberInput);
+    }
+
+    void UpdatePageNumberInput(bool available)
+    {
+        pageNumberInput.IsVisible=available;
+        if(!pageNumberInput.IsFocused)pageNumberInput.Text=available?CurrentPage.ToString(uiCulture):"";
+        string label=T("Aller au numéro de page (Entrée)","Go to page number (Enter)");
+        AutomationProperties.SetName(pageNumberInput,label);
+        ToolTip.SetTip(pageNumberInput,label);
     }
 
     void LayoutPageDeck()

@@ -16,6 +16,7 @@ internal static class ReadingProtocol
     const int InputLimit = 40 * 1024;
     const int OutputLimit = 12 * 1024;
     const int ConfinementUnavailable = 78;
+    const string UnavailableMessage = "Le noyau ne permet pas le confinement du processus d’extension.";
 
     internal static void Validate(ReadingContribution? contribution)
     {
@@ -46,6 +47,7 @@ internal static class ReadingProtocol
 
     internal static async Task<MetricResult[]> RunAsync(ReadingContribution contribution, DocumentMetrics metrics, CancellationToken cancellation)
     {
+        if (!ReadingWorkerIsolation.IsSupported) throw new PlatformNotSupportedException(UnavailableMessage);
         var request = new ReadingRequest(ExtensionPackage.Api, Guid.NewGuid().ToString("N"), metrics, contribution);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(TimeSpan.FromSeconds(6));
@@ -81,7 +83,7 @@ internal static class ReadingProtocol
             worker.StandardInput.Close();
             await Task.WhenAll(output,stderr,worker.WaitForExitAsync(token));
             if (worker.ExitCode == ConfinementUnavailable)
-                throw new PlatformNotSupportedException("Le noyau ne permet pas le confinement du processus d’extension.");
+                throw new PlatformNotSupportedException(UnavailableMessage);
             if (worker.ExitCode != 0) throw new InvalidDataException("Le processus de l’extension s’est interrompu.");
             var response = ExtensionPackage.Decode<ReadingResponse>(await output);
             ExtensionPackage.Require(response.ApiVersion == request.ApiVersion && response.RequestId == request.RequestId,
@@ -105,6 +107,7 @@ internal static class ReadingProtocol
 
     internal static int RunIsolatedWorker()
     {
+        if (!ReadingWorkerIsolation.IsSupported) return ConfinementUnavailable;
         // Initialize the runtime and serializers with an internal request before denying all file opens.
         var metrics = new DocumentMetrics(1, 1, 1, 0, 0, 1);
         var sample = new ReadingContribution([new("Épreuve", ["paragraphs", "1", "+"])]);

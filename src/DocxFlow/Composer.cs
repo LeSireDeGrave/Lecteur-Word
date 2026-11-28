@@ -33,6 +33,7 @@ public sealed record PageLine(string ParagraphId, SourceLocation Source, string 
     internal bool ClipToLineBox {get;init;}
     internal FrameRotation? FrameTransform {get;init;}
     internal PageRect? SheetClip {get;init;}
+    internal bool ClippedByExactRow {get;init;}
 }
 internal sealed record PlacedParagraphBorder(ParagraphBorderStroke Border,float Left,float Right,float Top);
 internal sealed record PlacedParagraphSideBorder(ParagraphBorderStroke Border,float X,float ExtendedBottom=0,float ExtendedTop=0);
@@ -53,12 +54,15 @@ public sealed record ComposedPage(int Number, IReadOnlyList<PageLine> Lines)
     internal IEnumerable<PageCell> MainDisplayCells=>Cells.Concat(RunningStories.SelectMany(s=>s.Cells));
     internal IEnumerable<PageLine> DisplayLines=>MainDisplayLines.Concat(FloatingTextFrames.Where(f=>!f.OutsideSheet).SelectMany(f=>f.Lines));
     internal IEnumerable<PageCell> DisplayCells=>MainDisplayCells.Concat(FloatingTextFrames.Where(f=>!f.OutsideSheet).SelectMany(f=>f.Cells));
+    internal bool HasDrawingReservations=>FloatingPictures.Any(p=>p.Picture.Image.GeometryOnly)||
+        DisplayLines.Any(l=>l.Images.Any(i=>i.Image.GeometryOnly));
 }
 public sealed record Composition(IReadOnlyList<ComposedPage> Pages, IReadOnlyList<FlowIssue> Issues)
 {
     public DocumentFonts Fonts {get;init;}=new();
     public const float Width = 595.276f, Height = 841.89f, Margin = 54f, FontSize = 12f, Leading = 18f;
-    public bool Available => Pages.Count>0 && !Issues.Any(i=>i.BlocksRendering);
+    internal bool DisplayMeasuredPrefix {get;init;}
+    public bool Available => Pages.Count>0 && (DisplayMeasuredPrefix||!Issues.Any(i=>i.BlocksRendering));
     public string Profile {get;init;}=FlowDocument.Profile;
 }
 public static partial class Composer

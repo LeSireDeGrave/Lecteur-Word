@@ -56,6 +56,34 @@ def graph(directory, binary):
             if any(kind in assets for kind in ('runtime', 'native', 'runtimeTargets'))}
 
 
+def validate_payload(directory, binary):
+    deps = json.loads((directory / (binary + '.deps.json')).read_text())
+    target = deps['targets'][deps['runtimeTarget']['name']]
+    projects = {name.split('/')[0] for name in target if deps['libraries'][name]['type'] == 'project'}
+    if projects != {binary, 'DocxCore', 'DocxFlow'}:
+        raise ValueError('Unexpected application projects in distribution')
+    admitted = {
+        Path(name).name
+        for assets in target.values()
+        for kind in ('runtime', 'native')
+        for name in assets.get(kind, {})
+        if Path(name).suffix in ('.dll', '.so') or kind == 'native' and Path(name).name == 'createdump'
+    }
+    admitted.update((binary, binary + '.deps.json', binary + '.runtimeconfig.json', 'licenses/DejaVuSerif.txt'))
+    if binary == VIEWER:
+        admitted.add('desktop/lecteur-word.png')
+    directories = {Path(name).parent.as_posix() for name in admitted}
+    for path in directory.rglob('*'):
+        if path.is_symlink():
+            raise ValueError('Unexpected symbolic link in distribution')
+        relative = path.relative_to(directory).as_posix()
+        if path.is_dir() and relative in directories:
+            continue
+        if path.is_file() and (relative in admitted or path.suffix in ('.pdb', '.dmp')):
+            continue
+        raise ValueError('Entry outside application distribution: ' + relative)
+
+
 def copy_distribution(source, target):
     target.mkdir(parents=True, exist_ok=True)
     for path in sorted(source.rglob('*')):
@@ -138,8 +166,8 @@ def debian(system, work, artifact, version):
     control.write_text(
         f'Package: {SLUG}\nVersion: {version}\nArchitecture: amd64\nSection: editors\nPriority: optional\n'
         f'Maintainer: LeSireDeGrave\nInstalled-Size: {(installed_size + 1023) // 1024}\nDepends: {DEB_DEPENDS}\n'
-        'Description: Read and export DOCX documents\n'
-        ' Read DOCX documents and export to PDF, ODT, EPUB 3 and NOVA.\n'
+        'Description: Read and export DOC and DOCX documents\n'
+        ' Read DOC and DOCX documents and export to PDF, ODT, EPUB 3, NOVA and Markdown.\n'
         ' The application ships with its .NET runtime.\n', encoding='utf-8')
     run('dpkg-deb', '-Zzstd', '-z6', '--threads-max=2', '--root-owner-group', '--build', staging, artifact)
 
@@ -167,7 +195,7 @@ def rpm(system, artifact, version, release):
         shutil.move(built, artifact)
 
 
-def appimage(system, work, artifact, tool, runtime, legal):
+def appimage(system, work, artifact, tool, runtime, legal, runtime_inventory):
     staging = work / 'LecteurWord.AppDir'
     shutil.copytree(system, staging, symlinks=True)
     shutil.copyfile(PACKAGING / 'AppRun', staging / 'AppRun')
@@ -178,7 +206,9 @@ def appimage(system, work, artifact, tool, runtime, legal):
     install_dir = staging / 'usr/share/lecteur-word'
     install_dir.mkdir()
     shutil.copyfile(ROOT / 'tools/install-linux.py', install_dir / 'install-linux.py')
-    copy_distribution(legal, staging / DOC_DIRECTORY / 'notices/appimage')
+    runtime_notices = staging / DOC_DIRECTORY / 'notices/appimage'
+    copy_distribution(legal, runtime_notices)
+    write_json(runtime_notices / 'RUNTIME.json', runtime_inventory)
     env = {**os.environ, 'ARCH': 'x86_64', 'APPIMAGE_EXTRACT_AND_RUN': '1'}
     run(tool, '--no-appstream', '--runtime-file', runtime, '--comp', 'zstd',
         '--mksquashfs-opt=-processors', '--mksquashfs-opt=2', staging, artifact, env=env)
@@ -210,6 +240,10 @@ def main():
     runtime_source = json.loads((sources / 'RUNTIME.json').read_text())
     if runtime_source['runtimeSha256'] != args.appimage_runtime_sha256.lower():
         raise ValueError('AppImage source companion identifies a different runtime')
+    squashfuse = runtime_source.get('components', {}).get('squashfuse', '')
+    if (not isinstance(squashfuse, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', squashfuse)
+            or tuple(map(int, squashfuse.split('.'))) < (0, 6, 4)):
+        raise ValueError('AppImage requires squashfuse 0.6.4 or later (GHSA-jg98-58rj-3mcc)')
     if (sources / 'SOURCE.txt').read_bytes() != (legal / 'SOURCE.txt').read_bytes():
         raise ValueError('AppImage source notices disagree with the companion archive')
     run(sys.executable, ROOT / 'tools/check-independent-distribution.py', '--directory', viewer)
@@ -220,6 +254,8 @@ def main():
               'cliContractVersion', 'extensionApiVersion', 'novaVersions')
     if any(gui_info[key] != cli_build[key] for key in fields) or gui_info['target'] != 'linux-x64':
         raise ValueError('Viewer and CLI builds do not match')
+    validate_payload(viewer, VIEWER)
+    validate_payload(cli, CLI)
     version = gui_info['applicationVersion']
     number = r'(?:0|[1-9][0-9]*)'
     token = r'(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
@@ -258,7 +294,7 @@ def main():
         tarball(standalone, packages / cli_tar)
         debian(system, work, packages / deb_name, f'{system_version}-{revision}')
         rpm(system, packages / rpm_name, system_version, revision)
-        appimage(system, work, packages / image_name, args.appimagetool.resolve(strict=True), runtime, legal)
+        appimage(system, work, packages / image_name, args.appimagetool.resolve(strict=True), runtime, legal, runtime_source)
         tarball(sources, packages / ('AppImage-runtime-sources-' + revision + '.tar.gz'))
         files = sorted(packages.iterdir())
         write_json(packages / 'RELEASE.json', {

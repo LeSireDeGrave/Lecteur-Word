@@ -126,16 +126,38 @@ internal sealed class LinePropertiesReader(SemanticDocument model,TableStyleCasc
                         Issue(limitId,"LINE_HYPHENATION_LIMIT","Limite de césure hors profil.");
                     bool caps=model.ChildId(s,"doNotHyphenateCaps") is {} capsId&&Boolean(capsId,false);
                     string? compatibilityLimitation=null;
+                    bool modernMode=false,allowAtBottom=false;
+                    string? trackBottom=null;
+                    string? methodOption=null;
                     if(model.ChildId(s,"compat") is {} compatibility)
                         foreach(var option in model.BlocksOf(compatibility).Where(e=>Local(e.Id)=="compatSetting"))
                         {
                             string? name=Attr(option.Id,"name"),uri=Attr(option.Id,"uri"),value=Attr(option.Id,"val");
-                            if(uri=="http://schemas.microsoft.com/office/word"&&
-                                (name=="compatibilityMode"&&value is not ("11" or "12" or "14")||
-                                 name=="useWord2013TrackBottomHyphenation"&&value is not ("0" or "off" or "false")))
-                                compatibilityLimitation=option.Id;
+                            if(uri!="http://schemas.microsoft.com/office/word")continue;
+                            if(name=="compatibilityMode")
+                            {
+                                if(value is not ("11" or "12" or "14" or "15"))compatibilityLimitation=option.Id;
+                                modernMode=value=="15";
+                                methodOption??=option.Id;
+                            }
+                            else if(name=="allowHyphenationAtTrackBottom")
+                            {
+                                var enabled=TextStyleResolver.OnOff(value);
+                                if(enabled is null)compatibilityLimitation=option.Id;
+                                allowAtBottom=enabled==true;
+                            }
+                            else if(name=="useWord2013TrackBottomHyphenation")
+                            {
+                                if(TextStyleResolver.OnOff(value) is null)compatibilityLimitation=option.Id;
+                                trackBottom=value;
+                                methodOption=option.Id;
+                            }
                         }
-                    hyphenation=new(model.Source(hyphen),zone,consecutive,caps,compatibilityLimitation);
+                    bool useTrackRule=!allowAtBottom&&(modernMode||trackBottom is not null);
+                    if(useTrackRule&&TextStyleResolver.OnOff(trackBottom)==false&&trackBottom is not null)
+                        compatibilityLimitation??=methodOption;
+                    hyphenation=new(model.Source(hyphen),zone,consecutive,caps,compatibilityLimitation)
+                        {KeepLineAtTrackBottom=useTrackRule&&(trackBottom is null||TextStyleResolver.OnOff(trackBottom)==true)};
                 }
             }
             if(model.ChildId(s,"compat") is {} compat)

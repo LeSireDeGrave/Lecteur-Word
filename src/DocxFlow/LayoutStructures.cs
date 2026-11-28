@@ -23,9 +23,13 @@ public sealed record InlineImage(string ResourceId,SourceLocation Source,float W
     internal ImageInsets Effects {get;init;}
     internal bool FlipX {get;init;}
     internal bool FlipY {get;init;}
+    internal bool GeometryOnly {get;init;}
     internal MetafilePicture? Metafile {get;init;}
     internal VmlVectorPicture? VmlVector {get;init;}
     internal DiagramDrawing? Diagram {get;init;}
+    internal RunningDrawing? DrawingGroup {get;init;}
+    internal ComposedPage? DrawingPage {get;init;}
+    internal byte[]? PublicationVector {get;init;}
     internal float ReservedHeight=>Height+Effects.Top+Effects.Bottom;
 }
 internal readonly record struct ImageInsets(float Left,float Top,float Right,float Bottom);
@@ -56,6 +60,7 @@ public sealed record LayoutTable(string Id,SourceLocation Source,IReadOnlyList<f
     internal TableWidthPreference? NativeWidth {get;init;}
     internal PageGeometry? PhysicalPage {get;init;}
     internal TableWidthResult? WidthResult {get;init;}
+    internal bool PreferSavedGrid {get;init;}
 }
 internal sealed record RegionalTable(LayoutTable Table,PaginatedDocument Layout);
 internal readonly record struct TableWidthPreference(string Unit,float Value,SourceLocation Source)
@@ -77,6 +82,7 @@ public sealed record PageCell(string TableId,string CellId,SourceLocation Source
     internal PlacedFlowRegion? FlowRegion {get;init;}
     public bool IsRepeated {get;init;}
     public IReadOnlyList<string> MergedSourceIds {get;init;}=[];
+    internal bool CollapseBorders {get;init;}
 }
 internal sealed record TableRowFragment(string RowId,SourceLocation Source,int Index,bool First,bool Last);
 internal sealed record TableCellFragment(int FirstRow,int LastRow,bool First,bool Last);

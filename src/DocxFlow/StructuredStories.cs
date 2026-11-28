@@ -10,6 +10,7 @@ internal sealed partial class StructuredPublication
     internal readonly XElement OdtNamedStyles=new(Office+"styles");
     readonly Dictionary<string,int> odtSectionStarts=new(StringComparer.Ordinal);
     readonly HashSet<int> odtPageBreaks=[];
+    readonly Dictionary<int,string> odtInlineRegions=[];
     readonly Dictionary<string,string> odtNamedStyles=new(StringComparer.Ordinal);
     readonly HashSet<string> odtFloatingIds=new(StringComparer.Ordinal);
     IReadOnlyList<PlacedFloatingTextFrame>? activeOdtFrames;
@@ -35,6 +36,12 @@ internal sealed partial class StructuredPublication
 
     XElement[] BuildOdtPageStyles()
     {
+        // Writer imports the document-wide tab interval from the default paragraph style.
+        if(snapshot.RulerModel?.Paragraphs.FirstOrDefault() is {} firstParagraph)
+            OdtNamedStyles.Add(new XElement(Style+"default-style",new XAttribute(Style+"family","paragraph"),
+                new XElement(Style+"paragraph-properties",
+                    new XAttribute(Style+"tab-stop-distance",Pt(firstParagraph.Properties.DefaultTab)))));
+        var masterFormat=snapshot.Sections.FirstOrDefault()?.Format;
         foreach(var section in snapshot.Sections)
         {
             token.ThrowIfCancellationRequested();
@@ -43,11 +50,21 @@ internal sealed partial class StructuredPublication
             if(section.Semantic.StartBlock<model.BodyBlocks.Length&&model.BodyBlocks[section.Semantic.StartBlock] is {} first)
             {
                 var previous=number>1?snapshot.Sections[number-2]:null;
-                bool inline=section.Start=="continuous"&&previous is not null&&previous.Format==section.Format&&
-                    previous.MirrorMargins==section.MirrorMargins&&previous.Semantic.RunningStories.SequenceEqual(section.Semantic.RunningStories)&&
-                    section.PageNumberStart is null;
+                bool inline=section.Start=="continuous"&&previous is not null&&
+                    !section.Diagnostics.Any(issue=>issue.BlocksRendering)&&
+                    previous.Format.Width==geometry.Width&&previous.Format.Height==geometry.Height;
                 if(!inline)odtSectionStarts.TryAdd(first,number);
                 if(number>1&&!inline)odtPageBreaks.Add(number);
+                if(!inline)masterFormat=geometry;
+                else if(masterFormat is {} page&&geometry!=page)
+                {
+                    odtInlineRegions[number]=Register("section",new XElement(Style+"section-properties",
+                        new XAttribute(Fo+"margin-left",Pt(geometry.Left-page.Left)),
+                        new XAttribute(Fo+"margin-right",Pt(geometry.Right-page.Right))));
+                    if(geometry.Top!=page.Top||geometry.Bottom!=page.Bottom)
+                        Reserve("EXPORT_ODT_CONTINUOUS_VERTICAL_MARGIN",section.Source??model.Source(first),
+                            "Les marges horizontales de la section continue restent éditables. Les marges verticales suivent le style de page ODF.");
+                }
                 if(number>1&&!inline&&section.Start!="nextPage")
                     Reserve("EXPORT_ODT_SECTION_KIND",section.Source??model.Source(first),
                         "Les propriétés de section sont conservées. Cette transition est adaptée en saut de page.");
@@ -75,14 +92,13 @@ internal sealed partial class StructuredPublication
                 {
                     float flow=visible.Select(r=>PageComposer.Points(r.FlowHeight??0)).DefaultIfEmpty(0).Max();
                     float declared=PageComposer.Points(edge);
-                    // An anchor-only story has no flow height, but needs an ODF header/footer paragraph to own its shapes.
-                    if(flow>0)
-                    {
-                        float gap=Math.Max(0,margin-declared-flow);
-                        margin=declared;
-                        layout.Add(new XElement(Style+(kind+"-style"),new XElement(Style+"header-footer-properties",
-                            new XAttribute(Fo+"min-height",Pt(flow)),new XAttribute(Fo+(header?"margin-bottom":"margin-top"),Pt(gap)))));
-                    }
+                    // ODF includes the header/footer paragraphs in the page layout even for anchor-only stories.
+                    // Place them in the source margin so they do not consume the body band a second time.
+                    if(flow==0)flow=Math.Max(0,margin-declared);
+                    float gap=Math.Max(0,margin-declared-flow);
+                    margin=declared;
+                    layout.Add(new XElement(Style+(kind+"-style"),new XElement(Style+"header-footer-properties",
+                        new XAttribute(Fo+"min-height",Pt(flow)),new XAttribute(Fo+(header?"margin-bottom":"margin-top"),Pt(gap)))));
                 }
                 properties.SetAttributeValue(Fo+(header?"margin-top":"margin-bottom"),Pt(margin));
                 if(visible.Length==0)continue;
@@ -110,6 +126,26 @@ internal sealed partial class StructuredPublication
             OdtMasters.Add(master);
         }
         return [];
+    }
+
+    XElement[] OdtSectionedBlocks(IEnumerable<string> ids,OdtBreakFlow breaks)
+    {
+        if(odtInlineRegions.Count==0)return Blocks(ids,breaks);
+        var requested=ids.ToHashSet(StringComparer.Ordinal);
+        var output=new List<XElement>();
+        foreach(var section in snapshot.Sections)
+        {
+            var source=section.Semantic;
+            var blocks=model.BodyBlocks.Skip(source.StartBlock).Take(source.EndBlockExclusive-source.StartBlock)
+                .Where(requested.Contains).ToArray();
+            var entries=Blocks(blocks,breaks);
+            if(entries.Length==0)continue;
+            if(odtInlineRegions.TryGetValue(source.Number,out string? style))
+                output.Add(new XElement(Text+"section",new XAttribute(Text+"name","LwRegion"+Id(blocks[0])),
+                    new XAttribute(Text+"style-name",style),entries));
+            else output.AddRange(entries);
+        }
+        return output.ToArray();
     }
 
     XElement[] AuxiliaryBlocks(string root,PageGeometry geometry)

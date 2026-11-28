@@ -6,11 +6,16 @@ namespace LecteurWord.Platform;
 
 internal sealed record PlatformPaths(string Config, string State, string Data)
 {
-    public static PlatformPaths ForCurrentUser() => new(
+    public static PlatformPaths ForCurrentUser() => OperatingSystem.IsWindows() ? new(
+        WindowsDirectory("config"), WindowsDirectory("state"), WindowsDirectory("data")) : new(
         Resolve("XDG_CONFIG_HOME", ".config"),
         Resolve("XDG_STATE_HOME", ".local/state"),
         Resolve("XDG_DATA_HOME", ".local/share"));
-    internal static string ExtensionCatalogCache => Path.Combine(Resolve("XDG_CACHE_HOME", ".cache"), "extension-catalog");
+    internal static string ExtensionCatalogCache => Path.Combine(OperatingSystem.IsWindows()
+        ? WindowsDirectory("cache") : Resolve("XDG_CACHE_HOME", ".cache"), "extension-catalog");
+
+    static string WindowsDirectory(string directory) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lecteur Word", directory);
 
     static string Resolve(string variable, string fallback)
     {

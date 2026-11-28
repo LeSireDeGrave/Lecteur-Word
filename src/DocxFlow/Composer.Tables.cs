@@ -4,7 +4,10 @@ namespace LecteurWord.Flow;
 
 public static partial class Composer
 {
-    sealed record MeasuredCell(LayoutCell Cell,IReadOnlyList<MeasuredParagraph> Paragraphs,float Height,ComposedPage? FloatingFlow);
+    sealed record MeasuredCell(LayoutCell Cell,IReadOnlyList<MeasuredParagraph> Paragraphs,float Height,ComposedPage? FloatingFlow)
+    {
+        internal bool ClipToExactRow {get;init;}
+    }
     sealed record MeasuredTable(LayoutTable Table,IReadOnlyDictionary<string,MeasuredCell> Cells,float[] Heights,
         float[] Offsets,IReadOnlyList<(int First,int Last)> Groups);
     sealed record RowLine(LayoutParagraph Paragraph,MeasuredLine Line,float Top,bool BreakAfter);
@@ -40,12 +43,37 @@ public static partial class Composer
                         line.SideExclusion is {} box?PageComposer.Points(box.Top+box.Height):0))
                     .DefaultIfEmpty(cell.Margins.Top).Max()+after+cell.Margins.Bottom;
             }
-            cells[cell.Id]=new(cell,items,height,flow);
+            bool clipToExactRow=false;
             if(cell.RowSpan==1)
             {
-                if(table.Rows[cell.Row].HeightRule=="exact"&&height>heights[cell.Row]+.01f)throw new InvalidDataException("LAYOUT_EXACT_ROW_CLIPS_CONTENT");
-                heights[cell.Row]=Math.Max(heights[cell.Row],height);
+                if(table.Rows[cell.Row].HeightRule=="exact"&&height>heights[cell.Row]+.01f)
+                {
+                    bool empty=flow is null&&!items.Any(item=>item.Paragraph.List is not null||
+                        item.Paragraph.Properties.HasBorders||item.Paragraph.Properties.Shading is not null||
+                        item.Paragraph.Runs.Any(run=>run.Kind!="paragraphMark"&&(run.Kind!="text"||run.Text.Length!=0))||
+                        item.Lines.Any(line=>line.Native is not {Parts.IsEmpty:true,Generated.IsEmpty:true,Boxes.IsEmpty:true}));
+                    if(!empty&&table.PreferSavedGrid&&flow is null&&items.All(item=>item.Lines.All(line=>line.Native is not null)))
+                        clipToExactRow=true;
+                    else if(!empty)
+                        throw new LayoutFailure("LAYOUT_EXACT_ROW_CLIPS_CONTENT",cell.Source,
+                            FormattableString.Invariant($"Ligne de tableau {heights[cell.Row]:F2} pt, contenu {height:F2} pt."));
+                    else
+                    {
+                        // The exact height of a spacer row takes precedence over empty font metrics.
+                        float marginHeight=cell.Margins.Top+cell.Margins.Bottom;
+                        if(marginHeight>heights[cell.Row]+.01f)
+                            throw new LayoutFailure("LAYOUT_EXACT_ROW_CLIPS_CONTENT",cell.Source);
+                        items=items.Select(item=>item with
+                        {
+                            Paragraph=item.Paragraph with{Properties=item.Paragraph.Properties with{Before=0,After=0}},
+                            Lines=item.Lines.Select(line=>line with{Height=0,Ascent=0,ClipToLineBox=false}).ToArray()
+                        }).ToArray();
+                        height=marginHeight;
+                    }
+                }
+                if(!clipToExactRow)heights[cell.Row]=Math.Max(heights[cell.Row],height);
             }
+            cells[cell.Id]=new(cell,items,height,flow){ClipToExactRow=clipToExactRow};
         }
         foreach(var cell in cells.Values.Where(c=>c.Cell.RowSpan>1))
         {
@@ -167,7 +195,7 @@ public static partial class Composer
             var edges=EffectiveBorders(table.Table,cell);
             edges=edges with {Top=identity.First?edges.Top:null,Bottom=identity.Last?edges.Bottom:null};
             boxes.Add(new(table.Table.Id,cell.Id,cell.Source,left,y,width,slice.Height,edges,cell.Fill)
-                {FlowRegion=region,RowFragment=identity});
+                {FlowRegion=region,RowFragment=identity,CollapseBorders=table.Table.PreferSavedGrid||table.Table.PhysicalPage is not null});
             for(int i=part.Start;i<part.End;i++)
             {
                 check();
@@ -240,7 +268,8 @@ public static partial class Composer
                 borders=borders with{Top=fragment.First?borders.Top:null,Bottom=fragment.Last?borders.Bottom:null};
             }
             boxes.Add(new(table.Id,cell.Id,cell.Source,cx,cy,width,height,borders,cell.Fill)
-            {IsRepeated=repeated,CellFragment=fragment,MergedSourceIds=table.Cells.Where(c=>c.MergeOrigin==cell.Id).Select(c=>c.Id).ToImmutableArray()});
+            {IsRepeated=repeated,CellFragment=fragment,CollapseBorders=table.PreferSavedGrid||table.PhysicalPage is not null,
+                MergedSourceIds=table.Cells.Where(c=>c.MergeOrigin==cell.Id).Select(c=>c.Id).ToImmutableArray()});
             if(data.FloatingFlow is {} flow)
             {
                 float shift=wholeY+CellAlignmentOffset(data,wholeHeight);
@@ -263,7 +292,8 @@ public static partial class Composer
                         {cursor+=line.Height;index++;continue;}
                         if(fragment is not null&&(cursor<cy-.01f||cursor+line.Height>cy+height+.01f))
                             throw new LayoutFailure("PAGE_CELL_FRAGMENT_CUT",cell.Source);
-                        lines.Add(PositionNative(line,p.Paragraph,cx+cell.Margins.Left,cursor,cx,cy,cx+width,cy+height,cell.Id,repeated));
+                        lines.Add(PositionNative(line,p.Paragraph,cx+cell.Margins.Left,cursor,cx,cy,cx+width,cy+height,cell.Id,repeated,
+                            clipToCell:data.ClipToExactRow));
                         cursor+=line.Height;index++;
                         continue;
                     }
@@ -283,7 +313,7 @@ public static partial class Composer
     static void ValidateCellBorders(IReadOnlyList<PageCell> boxes,Action check)
     {
         // Compare only edges sharing a boundary, once per finalized page.
-        foreach(var table in boxes.GroupBy(b=>b.TableId))
+        foreach(var table in boxes.Where(b=>!b.CollapseBorders).GroupBy(b=>b.TableId))
         foreach(bool horizontal in new[]{true,false})
         {
             var edges=table.SelectMany(b=>horizontal?new[]{(Pos:b.Y,Start:b.X,End:b.X+b.Width,Border:b.Borders.Top,Side:0),(Pos:b.Y+b.Height,Start:b.X,End:b.X+b.Width,Border:b.Borders.Bottom,Side:1)}:new[]{(Pos:b.X,Start:b.Y,End:b.Y+b.Height,Border:b.Borders.Left,Side:0),(Pos:b.X+b.Width,Start:b.Y,End:b.Y+b.Height,Border:b.Borders.Right,Side:1)});
@@ -306,8 +336,10 @@ public static partial class Composer
     static void DrawCellBorders(SKCanvas canvas,ComposedPage page)
     {
         using var paint=new SKPaint{IsAntialias=true,Style=SKPaintStyle.Stroke};
-        foreach(var cell in page.MainDisplayCells)
+        foreach(var cell in page.MainDisplayCells.Where(cell=>!cell.CollapseBorders))
             DrawCellEdges(canvas,paint,cell.X,cell.Y,cell.Width,cell.Height,cell.Borders);
+        foreach(var table in page.MainDisplayCells.Where(cell=>cell.CollapseBorders).GroupBy(cell=>cell.TableId))
+            DrawCollapsedCellBorders(canvas,paint,table);
     }
 
     internal static SKPicture RecordCellBorders(float width,float height,CellBorders borders)
@@ -320,21 +352,24 @@ public static partial class Composer
 
     static void DrawCellEdges(SKCanvas canvas,SKPaint paint,float x,float y,float width,float height,CellBorders borders)
     {
-        void Line(LayoutBorder? border,float x1,float y1,float x2,float y2)
+        DrawBorder(canvas,paint,borders.Top,x,y,x+width,y);
+        DrawBorder(canvas,paint,borders.Bottom,x,y+height,x+width,y+height);
+        DrawBorder(canvas,paint,borders.Left,x,y,x,y+height);
+        DrawBorder(canvas,paint,borders.Right,x+width,y,x+width,y+height);
+    }
+
+    static void DrawBorder(SKCanvas canvas,SKPaint paint,LayoutBorder? border,float x1,float y1,float x2,float y2)
+    {
+        if(border is not {Width:>0})return;
+        paint.Color=SKColor.Parse("#"+border.Color);paint.StrokeWidth=border.Width;
+        using var effect=border.Style is "dotted" or "dashed"?SKPathEffect.CreateDash(border.Style=="dotted"?[border.Width,border.Width*2]:[border.Width*4,border.Width*2],0):null;
+        paint.PathEffect=effect;
+        if(border.Style=="double")
         {
-            if(border is not {Width:>0})return;paint.Color=SKColor.Parse("#"+border.Color);paint.StrokeWidth=border.Width;
-            using var effect=border.Style is "dotted" or "dashed"?SKPathEffect.CreateDash(border.Style=="dotted"?[border.Width,border.Width*2]:[border.Width*4,border.Width*2],0):null;paint.PathEffect=effect;
-            if(border.Style=="double")
-            {
-                paint.StrokeWidth=border.Width/3;float dx=y1==y2?0:border.Width/3,dy=y1==y2?border.Width/3:0;
-                canvas.DrawLine(x1-dx,y1-dy,x2-dx,y2-dy,paint);canvas.DrawLine(x1+dx,y1+dy,x2+dx,y2+dy,paint);
-            }
-            else canvas.DrawLine(x1,y1,x2,y2,paint);
-            paint.PathEffect=null;
+            paint.StrokeWidth=border.Width/3;float dx=y1==y2?0:border.Width/3,dy=y1==y2?border.Width/3:0;
+            canvas.DrawLine(x1-dx,y1-dy,x2-dx,y2-dy,paint);canvas.DrawLine(x1+dx,y1+dy,x2+dx,y2+dy,paint);
         }
-        Line(borders.Top,x,y,x+width,y);
-        Line(borders.Bottom,x,y+height,x+width,y+height);
-        Line(borders.Left,x,y,x,y+height);
-        Line(borders.Right,x+width,y,x+width,y+height);
+        else canvas.DrawLine(x1,y1,x2,y2,paint);
+        paint.PathEffect=null;
     }
 }

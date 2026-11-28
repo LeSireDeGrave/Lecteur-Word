@@ -8,6 +8,20 @@ public static partial class LayoutReader
 {
     sealed partial class Reader
     {
+        InlineImage? ReadBinaryInlineGroup(InventoryNode pict)
+        {
+            if(Elements(pict).Take(2).ToArray() is not [var group]||group.Name!=VmlName+"group"||
+                !DrawingStyle(group,out var css)||css.Count!=3||
+                !Length(css.GetValueOrDefault("width"),out float width)||width is <=0 or >1440||
+                !Length(css.GetValueOrDefault("height"),out float height)||height is <=0 or >1440)return null;
+            int budget=128;
+            var image=new InlineImage(pict.Id,pict.Source,width,height,0,0,semantic!.SnapshotId);
+            if(ReadVmlNode(group,new(0,0,width,height),0,ref budget,out var node,binaryInline:true))
+                return image with{DrawingGroup=new(node,null,null,null,null,null,default)};
+            Issue("PAGE_DOC_IMAGE_RESERVED",pict,"Emplacement du groupe conservé. Géométrie du groupe hors profil.",false);
+            return image with{GeometryOnly=true};
+        }
+
         bool IsRunningVmlGroup(InventoryNode pict)=>Is(pict,"pict")&&Elements(pict).Any(n=>n.Name==VmlName+"group"&&
             DrawingStyle(n,out var style)&&
             ReadLegacyReference(style.GetValueOrDefault("mso-position-horizontal-relative"),true) is not null&&
@@ -67,7 +81,7 @@ public static partial class LayoutReader
             }
         }
 
-        bool ReadVmlNode(InventoryNode node,PageRect box,int depth,ref int remaining,out RunningDrawingNode result)
+        bool ReadVmlNode(InventoryNode node,PageRect box,int depth,ref int remaining,out RunningDrawingNode result,bool binaryInline=false)
         {
             token.ThrowIfCancellationRequested();
             result=null!;
@@ -86,16 +100,21 @@ public static partial class LayoutReader
                     if(!DrawingStyle(child,out var style)||style.Keys.Any(k=>k is not ("position" or "left" or "top" or
                         "width" or "height" or "visibility" or "mso-wrap-style" or "v-text-anchor"))||
                         !Coordinate(style.GetValueOrDefault("left")??"0",out int lx)||!Coordinate(style.GetValueOrDefault("top")??"0",out int ly)||
-                        !Coordinate(style.GetValueOrDefault("width"),out int lw)||lw<=0||
-                        !Coordinate(style.GetValueOrDefault("height"),out int lh)||lh<=0||
-                        !ReadVmlNode(child,new(lx,ly,lw,lh),depth+1,ref remaining,out var parsed))return false;
+                        !Coordinate(style.GetValueOrDefault("width"),out int lw)||lw<0||
+                        !Coordinate(style.GetValueOrDefault("height"),out int lh)||lh<0||
+                        (lw==0||lh==0)&&!(binaryInline&&child.Name==VmlName+"line"&&(lw>0||lh>0))||
+                        !ReadVmlNode(child,new(lx,ly,lw,lh),depth+1,ref remaining,out var parsed,binaryInline))return false;
                     members.Add(parsed);
                 }
                 result=new(node.Source,null,box,new(x,y,w,h),members.ToImmutable(),null,default,"t",null,null);
                 return true;
             }
-            if(!Rectangle(node)||!OnlyAttributes(node,"{}id",Office+"spid","{}type","{}style","{}alt","{}title","{}filled",
-                "{}stroked","{}strokeweight","{}fillcolor","{}strokecolor")||
+            string shape=binaryInline&&node.Name==VmlName+"oval"?"ellipse":
+                binaryInline&&node.Name==VmlName+"line"?"line":Rectangle(node)?"rectangle":"";
+            string? flip=Value(node,"flip");
+            if(shape.Length==0||flip is not (null or "" or "x" or "y" or "xy")||!binaryInline&&flip is not null||
+                !OnlyAttributes(node,"{}id",Office+"spid","{}type","{}style","{}alt","{}title","{}filled",
+                "{}stroked","{}strokeweight","{}fillcolor","{}strokecolor",binaryInline?"{}flip":"{}style")||
                 !LegacyPaint(node,"filled","fillcolor",out uint? fill)||!LegacyPaint(node,"stroked","strokecolor",out uint? line)||
                 Elements(node).Count()>1)return false;
             FrameStroke? stroke=null;
@@ -107,15 +126,20 @@ public static partial class LayoutReader
             string? story=null;
             ImageInsets inset=default;
             string anchor="t";
+            bool wrap=true;
             if(Elements(node).Any())
             {
-                if(!Single(node,Vml,"textbox",out var text)||!OnlyAttributes(text,"{}inset")||
+                if(shape=="line"||!Single(node,Vml,"textbox",out var text)||!OnlyAttributes(text,"{}inset",binaryInline?"{}style":"{}inset")||
                     !Single(text,W,"txbxContent",out var content)||!Insets(Value(text,"inset"),out inset))return false;
+                string? style=Value(text,"style");
+                if(style is not (null or "mso-wrap-style:none" or "mso-wrap-style:square"))return false;
+                wrap=style!="mso-wrap-style:none";
                 anchor=css.GetValueOrDefault("v-text-anchor") switch{null or "top"=>"t","middle"=>"ctr","bottom"=>"b",_=>""};
                 if(anchor.Length==0)return false;
                 story=content.Id;
             }
-            result=new(node.Source,null,box,null,[],story,inset,anchor,fill,stroke);
+            result=new(node.Source,null,box,null,[],story,inset,anchor,fill,stroke)
+            {Primitive=shape,FlipX=flip is "x" or "xy",FlipY=flip is "y" or "xy",WrapText=wrap};
             return true;
         }
 

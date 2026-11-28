@@ -178,6 +178,9 @@ public static partial class LayoutReader
                         }
                         else if(tableCascade is not null&&Is(c,"cnfStyle")){}
                         else if(tableCascade is not null&&Is(c,"jc")&&A(c,"val")==alignment)WAttributes(c,"val");
+                        else if(tableCascade is not null&&Is(c,"tblCellSpacing")&&
+                            A(c,"type")=="dxa"&&A(c,"w")=="0"&&!Elements(c).Any())
+                            WAttributes(c,"type","w");
                         else Issue("LAYOUT_ROW_PROPERTY_UNQUALIFIED",c,"Propriété de ligne hors profil.");
                     }
                 }
@@ -262,8 +265,18 @@ public static partial class LayoutReader
                         else
                         {
                             if(output.Where(p=>paragraphIds.Contains(p.Id)).Any(p=>p.Text.Length>0||p.List is not null||p.Runs.Any(r=>r.Image is not null)))Issue("LAYOUT_VERTICAL_MERGE_CONTENT",cell,"Contenu dans une cellule de continuation : refus plutôt que perte.");
-                            if(origin.Margins!=cellMargins||origin.Borders!=cellBorders||origin.Fill!=fill||origin.VerticalAlignment!=valign)Issue("LAYOUT_VERTICAL_MERGE_STYLE",cell,"Propriétés différentes dans une fusion verticale hors profil.");
-                            model=model with{MergeOrigin=origin.Id};var updated=origin with{RowSpan=rowIndex-origin.Row+1};int index=cells.FindIndex(c=>c.Id==origin.Id);cells[index]=updated;nextActive[column]=updated;
+                            bool binaryMerge=input.Manifest.Format=="legacyDoc";
+                            bool conflictingBorders=binaryMerge?
+                                origin.Borders.Left!=cellBorders.Left||origin.Borders.Right!=cellBorders.Right:
+                                origin.Borders!=cellBorders;
+                            if(conflictingBorders||origin.Fill!=fill||!binaryMerge&&
+                                (origin.Margins!=cellMargins||origin.VerticalAlignment!=valign))
+                                Issue("LAYOUT_VERTICAL_MERGE_STYLE",cell,
+                                    $"Propriétés différentes dans une fusion verticale. Bords={conflictingBorders}, fond={origin.Fill!=fill}.");
+                            model=model with{MergeOrigin=origin.Id};
+                            var updated=origin with{RowSpan=rowIndex-origin.Row+1,
+                                Borders=binaryMerge?origin.Borders with{Bottom=cellBorders.Bottom}:origin.Borders};
+                            int index=cells.FindIndex(c=>c.Id==origin.Id);cells[index]=updated;nextActive[column]=updated;
                         }
                     }
                     else if(merge=="restart")nextActive[column]=model;
@@ -293,7 +306,8 @@ public static partial class LayoutReader
                 alignment=="left"?cells.FirstOrDefault(c=>c.Row==0&&c.Column==0)?.Margins.Left??0:0;
             tables.Add(new(table.Id,table.Source,scaled,rows,cells,alignment,indent){Borders=borders,AutoFit=autoFit,
                 PreferredWidth=preferredWidth,AvailableWidth=geometry.Width-geometry.Left-geometry.Right-indent,
-                NativeWidth=nativeWidth,PhysicalPage=tableCascade is null?null:geometry,LeadingCellPadding=leadingCellPadding});
+                NativeWidth=nativeWidth,PhysicalPage=tableCascade is null?null:geometry,LeadingCellPadding=leadingCellPadding,
+                PreferSavedGrid=input.Manifest.Format=="legacyDoc"});
             if(!nativeComposition)
                 Issue("LAYOUT_ATOMIC_TABLE_ROWS",table,"Lignes et groupes fusionnés conservés entiers.",false);
         }

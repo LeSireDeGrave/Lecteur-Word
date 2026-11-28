@@ -11,8 +11,17 @@ public sealed partial class ReaderWindow
     internal IReadOnlyList<SemanticSource> SelectedNativeSources {get;private set;}=[];
     int nativeSelectionPage;
     IReadOnlyList<PageRect> nativeSelectionRects=[];
-    bool ShowsNativePages=>nativePageLease?.Snapshot is {Rendering.Pagination:PageCoverage.Complete,Composition.Available:true} snapshot&&
-        ReferenceEquals(composition,snapshot.Composition);
+    bool ShowsNativePages=>nativePageLease?.Snapshot is {} snapshot&&
+        CanShowNativePages(snapshot,inspection?.Manifest.Format=="legacyDoc")&&
+        ReferenceEquals(composition?.Pages,snapshot.Composition.Pages);
+    static bool CanShowNativePages(PageCompositionSnapshot? snapshot,bool windowsDoc)=>
+        snapshot is {RulerModel:not null,Composition.Pages.Count:>0}&&
+        (snapshot.Rendering.Pagination==PageCoverage.Complete&&snapshot.Composition.Available||
+         windowsDoc&&snapshot.Rendering.Pagination==PageCoverage.Partial&&
+         snapshot.Pages.Length==snapshot.Composition.Pages.Count&&snapshot.Composition.Pages.All(p=>p.NativePainter is not null));
+    bool HasDocPageReservations=>inspection?.Manifest.Format=="legacyDoc"&&
+        (nativePageLease?.Snapshot is {Rendering.ContentComplete:false}||
+         inspection.Manifest.Diagnostics.Any(d=>d.Code=="DOC_BINARY_UNMAPPED"));
     internal bool ShowsHistoricalPage=>composition is {Profile:PaginatedDocument.Profile,Available:true};
     bool ShowsCalculatedPages=>ShowsNativePages||ShowsHistoricalPage;
 
@@ -71,8 +80,10 @@ public sealed partial class ReaderWindow
         foreach(var (index,visual) in pageVisuals)
         {
             bool selected=CurrentPage>0&&index+1==nativeSelectionPage&&nativeSelectionRects.Count>0;
-            visual.Selection.IsVisible=selected;
-            if(selected)visual.Selection.Set(nativeSelectionRects,zoom);
+            var copyRects=copyHighlights.Length==0||composition is null?[]:
+                CopyPageCoordinates(composition.Pages[index]).Where(c=>IsCopySelected(c.Range)).Select(c=>c.Rect).ToArray();
+            visual.Selection.IsVisible=selected||copyRects.Length>0;
+            if(visual.Selection.IsVisible)visual.Selection.Set(selected?nativeSelectionRects:[],zoom,copyRects);
         }
     }
 
@@ -119,13 +130,14 @@ public sealed partial class ReaderWindow
     sealed class NativeSelectionOverlay:Control
     {
         IReadOnlyList<PageRect> rectangles=[];
+        IReadOnlyList<PageRect> selected=[];
         double scale;
         static NativeSelectionOverlay()=>AffectsRender<NativeSelectionOverlay>(TextElement.ForegroundProperty);
-        internal void Set(IReadOnlyList<PageRect> items,double zoom)
+        internal void Set(IReadOnlyList<PageRect> items,double zoom,IReadOnlyList<PageRect> copy)
         {
             double requested=zoom*PointsToDip;
-            if(ReferenceEquals(rectangles,items)&&scale==requested)return;
-            rectangles=items;scale=requested;InvalidateVisual();
+            if(ReferenceEquals(rectangles,items)&&ReferenceEquals(selected,copy)&&scale==requested)return;
+            rectangles=items;selected=copy;scale=requested;InvalidateVisual();
         }
         public override void Render(DrawingContext context)
         {
@@ -133,6 +145,9 @@ public sealed partial class ReaderWindow
             var pen=new Pen(brush,1.5);
             foreach(var r in rectangles)
                 context.DrawRectangle(null,pen,new Rect(r.Left*scale,r.Top*scale,r.Width*scale,r.Height*scale));
+            using var opacity=context.PushOpacity(.28);
+            foreach(var r in selected)
+                context.DrawRectangle(brush,null,new Rect(r.Left*scale,r.Top*scale,r.Width*scale,r.Height*scale));
         }
     }
 }

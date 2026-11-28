@@ -42,6 +42,8 @@ public static partial class LayoutReader
             foreach(string edge in new[]{"left","right","top","bottom"})
                 if(style.TryGetValue("mso-wrap-distance-"+edge,out string? raw)&&(!Length(raw,out float distance)||distance<0))
                     return null;
+            bool autoFit=style.TryGetValue("mso-fit-shape-to-text",out var fit);
+            if(autoFit&&(input.Manifest.Format!="legacyDoc"||fit!="t"))return null;
             FrameStroke? outline=null;
             if(stroke is {} color)
             {
@@ -51,7 +53,7 @@ public static partial class LayoutReader
             return new(picture.Id,shape.Source,content.Id,x,y,width,height,inset.Left,inset.Top,inset.Right,inset.Bottom,
                 style.GetValueOrDefault("v-text-anchor")=="middle",z<0?unchecked((uint)(z-int.MinValue)):(uint)z)
             {HorizontalReference=horizontal,VerticalReference=vertical,HorizontalAlignment=hAlign,VerticalAlignment=vAlign,
-                BehindText=z<0,VmlSource=shape.Source,Fill=fill,Stroke=outline};
+                BehindText=z<0,VmlSource=shape.Source,Fill=fill,Stroke=outline,AutoFit=autoFit};
 
             bool ReadAxis(string axis,string margin,bool horizontal,out float shift,out string? align,out string basis)
             {
@@ -112,7 +114,7 @@ public static partial class LayoutReader
                 if(pair.Length!=2||pair[0] is not ("position" or "visibility" or "width" or "height" or "z-index" or "margin-left" or
                     "margin-top" or "mso-position-horizontal" or "mso-position-horizontal-relative" or "mso-position-vertical" or
                     "mso-position-vertical-relative" or "mso-wrap-style" or "mso-wrap-distance-left" or "mso-wrap-distance-right" or
-                    "mso-wrap-distance-top" or "mso-wrap-distance-bottom" or "v-text-anchor")||!style.TryAdd(pair[0],pair[1]))
+                    "mso-wrap-distance-top" or "mso-wrap-distance-bottom" or "v-text-anchor" or "mso-fit-shape-to-text")||!style.TryAdd(pair[0],pair[1]))
                     return false;
             }
             return true;

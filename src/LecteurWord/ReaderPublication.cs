@@ -28,8 +28,8 @@ public sealed partial class ReaderWindow
         var source=new PublicationSource(inspected,lease.Snapshot,Path.GetFileNameWithoutExtension(fileName));
         PublicationPreferences? preferences=publicationPreferences??ReadPublicationPreferences();
         const int labelWidth=110;
-        var order=new[]{ExportFormat.Pdf,ExportFormat.Odt,ExportFormat.Epub3,ExportFormat.Nova};
-        string[] names=["PDF (.pdf)",T("OpenDocument texte (.odt)","OpenDocument Text (.odt)"),"EPUB 3 (.epub)","OpusNova (.nova)"];
+        var order=new[]{ExportFormat.Pdf,ExportFormat.Odt,ExportFormat.Epub3,ExportFormat.Nova,ExportFormat.Markdown};
+        string[] names=["PDF (.pdf)",T("OpenDocument texte (.odt)","OpenDocument Text (.odt)"),"EPUB 3 (.epub)","OpusNova (.nova)","Markdown (.md)"];
         var dialog=TrackDialog(new Window
         {
             Name="PublicationDialog",Title=T("Exporter le document","Export document"),
@@ -37,8 +37,8 @@ public sealed partial class ReaderWindow
             WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Icon=Icon,FontFamily=FontFamily,FontSize=FontSize
         });
-        var formats=new UniformGrid{Name="PublicationFormat",Columns=4};
-        string[] labels=["PDF","ODT","EPUB 3","OpusNova"];
+        var formats=new UniformGrid{Name="PublicationFormat",Columns=5};
+        string[] labels=["PDF","ODT","EPUB 3","OpusNova","Markdown (.md)"];
         var formatChoices=order.Select((value,index)=>Choice("PublicationFormat"+value,"PublicationFormats",
             labels[index],(preferences?.Format??ExportFormat.Pdf)==value,Icons.ForExportFormat(value))).ToArray();
         int formatIndex=Math.Max(0,Array.FindIndex(formatChoices,choice=>choice.IsChecked==true));
@@ -100,8 +100,16 @@ public sealed partial class ReaderWindow
         var openFolder=new Button{Name="PublicationOpenFolder",Content=T("Ouvrir le dossier","Open folder"),IsVisible=false};
         var pdfOptions=new StackPanel{Spacing=9,Children={qualityRow,selectRange,range,provenance}};
         var epubOptions=new StackPanel{Spacing=9,Children={cover,coverRow}};
+        var markdownResources=Choice("PublicationMarkdownResources","PublicationMarkdownMode",
+            T("Markdown avec ressources","Markdown with assets"),true);
+        var markdownText=Choice("PublicationMarkdownText","PublicationMarkdownMode",
+            T("Texte structuré sans illustrations","Structured text without illustrations"),false);
+        var markdownYaml=new CheckBox{Name="PublicationMarkdownYaml",Content=T("Inclure les métadonnées YAML","Include YAML metadata")};
+        var markdownHelp=new TextBlock{Text=T("Les illustrations compatibles sont enregistrées dans un dossier voisin.",
+            "Compatible illustrations are saved in a sibling folder."),TextWrapping=TextWrapping.Wrap,FontSize=11};
+        var markdownOptions=new StackPanel{Spacing=4,Children={markdownResources,markdownText,markdownYaml,markdownHelp}};
         var form=new StackPanel{Spacing=13,Children={
-            Row(T("Destination","Destination"),output,browse),pdfOptions,epubOptions,diagnostic,advanced}};
+            Row(T("Destination","Destination"),output,browse),pdfOptions,epubOptions,markdownOptions,diagnostic,advanced}};
         var fields=new ScrollViewer{HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=form};
         var controls=new StackPanel{Spacing=8,Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,
             Children={openFile,openFolder,cancelOrClose,publish}};
@@ -142,6 +150,8 @@ public sealed partial class ReaderWindow
         clearCover.Click+=(_,_)=>{selectedCover=null;coverName.Text=null;_=PreviewAsync();};
         provenance.IsCheckedChanged+=(_,_)=>_=PreviewAsync();
         policy.IsCheckedChanged+=(_,_)=>_=PreviewAsync();
+        markdownText.IsCheckedChanged+=(_,_)=>_=PreviewAsync();
+        markdownYaml.IsCheckedChanged+=(_,_)=>_=PreviewAsync();
         foreach(var (choice,quality) in new[]{(lossless,101),(high,92),(compact,72)})
             choice.IsCheckedChanged+=(_,_) =>
             {
@@ -212,7 +222,8 @@ public sealed partial class ReaderWindow
                 var symbol=Icons.Make(icon);
                 symbol.Width=symbol.Height=21;
                 choice.Content=new StackPanel{Spacing=5,HorizontalAlignment=HorizontalAlignment.Center,
-                    Children={symbol,new TextBlock{Text=label,FontWeight=FontWeight.SemiBold,HorizontalAlignment=HorizontalAlignment.Center}}};
+                    Children={symbol,new TextBlock{Text=label,FontWeight=FontWeight.SemiBold,HorizontalAlignment=HorizontalAlignment.Center,
+                        TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center}}};
             }
             return choice;
         }
@@ -222,7 +233,9 @@ public sealed partial class ReaderWindow
         {
             if(Selected()!=ExportFormat.Pdf)return new(Selected(),UseCoverImage:Selected()==ExportFormat.Epub3&&cover.IsChecked==true,
                 Cover:Selected()==ExportFormat.Epub3?selectedCover:null,
-                Policy:policy.IsChecked==true?PublicationPolicy.Complete:PublicationPolicy.Compatible);
+                Policy:policy.IsChecked==true?PublicationPolicy.Complete:PublicationPolicy.Compatible,
+                MarkdownTextOnly:Selected()==ExportFormat.Markdown&&markdownText.IsChecked==true,
+                MarkdownYaml:Selected()==ExportFormat.Markdown&&markdownYaml.IsChecked==true);
             return new(ExportFormat.Pdf,selectRange.IsChecked==true?(int?)first.Value:null,
                 selectRange.IsChecked==true?(int?)last.Value:null,
                 PdfImageQuality:selectedQuality,IncludePdfProvenance:provenance.IsChecked==true,
@@ -249,6 +262,7 @@ public sealed partial class ReaderWindow
             pdfOptions.IsVisible=pdf;
             range.IsVisible=pdf&&selectRange.IsChecked==true;
             epubOptions.IsVisible=Selected()==ExportFormat.Epub3;
+            markdownOptions.IsVisible=Selected()==ExportFormat.Markdown;
             cover.IsEnabled=selectedCover is null&&!writing;
             clearCover.IsEnabled=selectedCover is not null;
             PublicationRequest requested=Request();

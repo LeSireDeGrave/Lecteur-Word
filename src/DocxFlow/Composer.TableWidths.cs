@@ -50,10 +50,13 @@ public static partial class Composer
         }
         var lower=MinimumColumns();
         var exactPreference=table.NativeWidth?.At(body);
+        bool savedBinaryGrid=table.PreferSavedGrid&&table.AutoFit&&grid.All(width=>width>0)&&
+            constraints.All(c=>c.Minimum is {} minimum&&Span(grid,c.Cell)>=minimum-epsilon)&&
+            (exactPreference is null||Math.Abs(grid.Sum()-exactPreference.Value)<=epsilon);
         float minTotal=lower.Sum();
         float preferredTotal;
         float[] chosen;
-        if(table.AutoFit)
+        if(table.AutoFit&&!savedBinaryGrid)
         {
             if(minTotal>available+epsilon)
                 throw new LayoutFailure("LAYOUT_AUTOFIT_MINIMUM_TOO_WIDE",table.Source,
@@ -98,7 +101,8 @@ public static partial class Composer
         else
         {
             // A saved grid agreeing with the declared table width supplies the fixed geometry.
-            // With an automatic table width the grid can grow to its cells' explicit preferences.
+            // An automatic table width permits growth within the region. If conflicting
+            // cell preferences would push it past the region, retain a complete grid that fits.
             chosen=grid.Select(w=>Math.Max(1,w)).ToArray();
             bool saved=grid.All(w=>w>0)&&exactPreference is {} target&&Math.Abs(grid.Sum()-target)<=epsilon;
             if(!saved)
@@ -123,6 +127,8 @@ public static partial class Composer
                         for(int i=0;i<count;i++)chosen[i]=chosen[i]*width/sum;
                     else FillRemainder(chosen,width);
                 }
+                else if(!table.PreferSavedGrid&&grid.All(w=>w>0)&&grid.Sum()<=available+epsilon&&chosen.Sum()>available+epsilon)
+                    chosen=grid;
                 else if(grid.Select((w,i)=>(w,i)).Any(x=>x.w<=0&&!constraints.Any(c=>
                     c.Cell.NativeWidth is {Unit:"dxa",Value:>0}&&c.Cell.Column<=x.i&&x.i<c.Cell.Column+c.Cell.ColumnSpan)))
                     throw new LayoutFailure("PAGE_TABLE_FIXED_GRID_EVIDENCE",table.Source);
@@ -150,7 +156,8 @@ public static partial class Composer
             results.Add(new(cell.Id,c.Minimum,cell.NativeWidth?.At(final)??c.IntrinsicPreferred,width,cell.Source));
         }
         bool verified=constraints.All(c=>c.Minimum is not null);
-        return (table with {WidthResult=new(verified?minTotal:null,preferredTotal,final,overhang,verified,results.ToImmutable())},chosen);
+        return (table with {AutoFit=table.AutoFit&&!savedBinaryGrid,
+            WidthResult=new(verified?minTotal:null,preferredTotal,final,overhang,verified,results.ToImmutable())},chosen);
 
         LayoutCell ReserveBorder(LayoutCell cell)
         {

@@ -283,6 +283,13 @@ public static partial class LayoutReader
                     if(family.Length>0)style=style with{RequestedFont=family};
                 }
                 else if(Is(n,"color")){WAttributes(n,"val","themeColor","themeTint","themeShade");string color=ReadColor(n);if(color.Length!=6||!color.All(Uri.IsHexDigit))Issue("LAYOUT_COLOR_UNQUALIFIED",n,"Couleur hors profil.");else style=style with{Color=color};}
+                else if(nativeComposition&&Is(n,"highlight"))
+                {
+                    WAttributes(n,"val");
+                    string value=A(n,"val");
+                    if(Elements(n).Any()||value!="none"&&TextStyleResolver.HighlightRgb(value) is null)
+                        Issue("LAYOUT_CHARACTER_PROPERTY_UNQUALIFIED",n,"Surlignage de caractères hors profil.");
+                }
                 else if(Is(n,"lang")){WAttributes(n,"val","eastAsia","bidi");}
                 else if(Is(n,"rStyle")){WAttributes(n,"val");}
                 else if(nativeComposition&&TextStyleResolver.IsVisibility(n.Name))
@@ -314,6 +321,9 @@ public static partial class LayoutReader
                     if(Elements(n).Any()||!int.TryParse(A(n,"val"),NumberStyles.None,CultureInfo.InvariantCulture,out int scale)||scale is <1 or >600)
                         Issue("LAYOUT_CHARACTER_PROPERTY_RANGE",n,"Échelle horizontale invalide.");
                 }
+                else if(nativeComposition&&(Is(n,"rtl")||Is(n,"cs"))&&
+                    !Elements(n).Any()&&TextStyleResolver.OnOff(n.Attributes.GetValueOrDefault("{"+W+"}val")) is not null)
+                    WAttributes(n,"val");
                 else if(semantic is not null&&Is(n,"strike")&&A(n,"val") is "0" or "false" or "off")
                     WAttributes(n,"val");
                 else if(nativeComposition&&(Is(n,"dstrike")&&A(n,"val") is ("0" or "false" or "off")||Is(n,"em")&&A(n,"val")=="none"))
@@ -345,7 +355,14 @@ public static partial class LayoutReader
             foreach(var n in PropertyChildren(property))
             {
                 if(n.Name.StartsWith('#'))continue;
-                if(Is(n,"jc")){WAttributes(n,"val");string v=A(n,"val");if(v is not ("left" or "center" or "right" or "both"))Issue("LAYOUT_ALIGNMENT_UNQUALIFIED",n,"Alignement non qualifié : "+v);else p=p with{Alignment=v};}
+                if(Is(n,"jc"))
+                {
+                    WAttributes(n,"val");
+                    string value=A(n,"val");
+                    if(value is "left" or "center" or "right" or "both"||nativeComposition&&value is "start" or "end")
+                        p=p with{Alignment=value};
+                    else Issue("LAYOUT_ALIGNMENT_UNQUALIFIED",n,"Alignement non qualifié : "+value);
+                }
                 else if(Is(n,"tabs")){p=ReadTabs(n,p);}
                 else if(Is(n,"spacing"))
                 {
@@ -471,6 +488,10 @@ public static partial class LayoutReader
                 else if(semantic is not null&&Is(n,"titlePg"))WAttributes(n,"val");
                 else if(semantic is not null&&Is(n,"pgNumType"))WAttributes(n,"start","fmt");
                 else if(nativeComposition&&Is(n,"rtlGutter"))WAttributes(n,"val");
+                else if(nativeComposition&&!Elements(n).Any()&&
+                    (Is(n,"textDirection")&&A(n,"val")=="lrTb"||Is(n,"formProt")&&
+                    TextStyleResolver.OnOff(n.Attributes.GetValueOrDefault("{"+W+"}val"))==false))
+                    WAttributes(n,"val");
                 else if(nativeComposition&&endnotesPlanned&&Is(n,"endnotePr")&&ReadSectionEndnoteProperties(n)){}
                 else if(nativeComposition&&(Is(n,"footnotePr")||Is(n,"endnotePr"))&&ReadEquivalentSectionNoteProperties(n,Is(n,"endnotePr"))){}
                 else if(nativeComposition&&Is(n,"noEndnote")&&
@@ -558,7 +579,10 @@ public static partial class LayoutReader
             {
                 var (geometry,start)=semantic is null?Geometry(section.End):formats[sectionNumber];
                 sectionNumber++;
-                if(start=="continuous"&&previous is not null&&geometry!=previous)Issue("LAYOUT_CONTINUOUS_GEOMETRY_UNQUALIFIED",section.End,"Changement de format dans une section continue hors profil.");previous=geometry;
+                if(start=="continuous"&&previous is not null&&geometry!=previous&&
+                    (!nativeComposition||geometry.Width!=previous.Width||geometry.Height!=previous.Height))
+                    Issue("LAYOUT_CONTINUOUS_GEOMETRY_UNQUALIFIED",section.End,"Changement de format dans une section continue hors profil.");
+                previous=geometry;
                 foreach(var n in section.Paragraphs)
                 {
                     if(Is(n,"tbl"))ReadTable(n,sectionNumber,geometry,start,result);
@@ -672,12 +696,19 @@ public static partial class LayoutReader
                                     runs.Add(new(frame.Id,leaf.Source,"",effective,"floatingTextFrame"){FloatingTextFrame=frame});
                                 else Issue("LAYOUT_VML_RUNNING_GROUP_UNQUALIFIED",leaf,"Groupe VML auxiliaire hors profil.");
                             }
-                            else if(nativeComposition&&runningStory&&!inCell&&Is(leaf,"pict")&&HasVmlTextFrame(leaf))
+                            else if(nativeComposition&&input.Manifest.Format=="legacyDoc"&&Is(leaf,"pict")&&
+                                ReadBinaryInlineGroup(leaf) is {} binaryGroup)
+                                runs.Add(new(leaf.Id,leaf.Source,"",effective,"image"){Image=binaryGroup});
+                            else if(nativeComposition&&!inCell&&Is(leaf,"pict")&&HasVmlTextFrame(leaf)&&
+                                (runningStory||input.Manifest.Format=="legacyDoc"))
                             {
                                 if(ReadVmlTextFrame(leaf) is {} frame)
                                     runs.Add(new(frame.Id,leaf.Source,"",effective,"floatingTextFrame"){FloatingTextFrame=frame});
                                 else Issue("LAYOUT_VML_TEXT_FRAME_UNQUALIFIED",leaf,"Zone de texte VML ou ancrage dans l’histoire hors profil.");
                             }
+                            else if(nativeComposition&&!readingStory&&!inCell&&Is(leaf,"pict")&&
+                                input.Manifest.Format=="legacyDoc"&&ReadBinaryVectorGroup(leaf) is {} group)
+                                runs.Add(new(group.Id,leaf.Source,"",effective,"floatingTextFrame"){FloatingTextFrame=group});
                             else if(nativeComposition&&(Is(leaf,"object")||Is(leaf,"pict")))
                             {
                                 if(ReadLegacyPicture(leaf) is {} preview)

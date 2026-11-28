@@ -27,7 +27,10 @@ internal sealed record SemanticSection(int Number, string? PropertiesId, string?
     ImmutableArray<RunningStory> RunningStories);
 internal sealed record SemanticField(string Id, string StoryId, string? ParentFieldId, string Command,
     string? InstructionAttribute, ImmutableArray<string> InstructionIds, ImmutableArray<string> StoredResultIds,
-    string? SeparatorId, string? EndId, bool StructureVerified, bool Locked, bool Dirty, string? BookmarkId);
+    string? SeparatorId, string? EndId, bool StructureVerified, bool Locked, bool Dirty, string? BookmarkId)
+{
+    internal bool EmptySlot {get;init;}
+}
 internal sealed record SemanticCell(string Id, int? Column, int? ColumnSpan, string? VerticalOriginId, string? HorizontalOriginId);
 internal sealed record SemanticRow(string Id, ImmutableArray<SemanticCell> Cells);
 internal sealed record SemanticTable(string Id, ImmutableArray<string> GridColumns, ImmutableArray<SemanticRow> Rows);

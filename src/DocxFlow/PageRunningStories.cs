@@ -600,13 +600,13 @@ internal static partial class PageComposer
             var pending=ImmutableArray.CreateBuilder<PendingStoryField>();
             var generatedParagraphs=new HashSet<string>(StringComparer.Ordinal);
             var inlineIds=new HashSet<string>(StringComparer.Ordinal);
-            if(layout.Tables.Count==0)
             foreach(var group in fields[story.RootId].GroupBy(f=>Ancestor(model,f.Id,SemanticKind.Paragraph)))
             {
                 check();
                 if(group.Key is not {} id||!text.TryGetValue(id,out var paragraph))continue;
                 var members=group.Take(9).ToArray();
                 if(members.Length is <2 or >8)continue;
+                if(layout.Tables.Count!=0&&members.Any(field=>!field.StoredResultIds.IsEmpty))continue;
                 var plans=members.Select(field=>ReadInlineStoryField(model,field,paragraph,session,parentFields,check)).ToArray();
                 if(plans.Any(p=>p is null))continue;
                 if(pending.Count+plans.Length>128)throw new InvalidDataException("PAGE_STORY_FIELD_COUNT_LIMIT");
@@ -627,9 +627,11 @@ internal static partial class PageComposer
                     continue;
                 }
                 var planned=ReadStoryField(model,field,layout,text,session,parentFields,check,property);
-                if(planned is null&&layout.Tables.Count==0&&!field.StoredResultIds.IsEmpty&&
+                if(planned is null&&(layout.Tables.Count==0&&!field.StoredResultIds.IsEmpty||
+                    layout.Tables.Count!=0&&field.StoredResultIds.IsEmpty)&&
                     Ancestor(model,field.Id,SemanticKind.Paragraph) is {} id&&text.TryGetValue(id,out var sourceParagraph))
-                    planned=ReadInlineStoryField(model,field,sourceParagraph,session,parentFields,check,requireFollowingContent:true);
+                    planned=ReadInlineStoryField(model,field,sourceParagraph,session,parentFields,check,
+                        requireFollowingContent:layout.Tables.Count==0);
                 if(planned is not null&&
                     generatedParagraphs.Add(planned.Paragraph.Id))
                 {
@@ -742,8 +744,10 @@ internal static partial class PageComposer
         var grids=layout.Tables.Select(t=>Composer.FitPageTable(t,adjusted,check,p=>
         {
             var field=generated?.GetValueOrDefault(p.Id);
-            return Intrinsic(p,paragraph(p.Id),images,check,markers.GetValueOrDefault(p.Id),
-                field?.Measured?.Measure?.Metrics.Width??0,fixedTabs:field is not null&&!t.AutoFit);
+            var content=paragraph(p.Id);
+            bool inline=content?.Controls.Any(c=>c.Kind=="InlinePageField")==true;
+            return Intrinsic(p,content,images,check,markers.GetValueOrDefault(p.Id),
+                field?.Measured?.Measure?.Metrics.Width??0,fixedTabs:(field is not null||inline)&&!t.AutoFit);
         })).ToImmutableArray();
         if(grids.Any(t=>t.WidthResult?.ContentVerified!=true))return (null,"PAGE_STORY_TABLE_UNMEASURED",null);
         var aliases=grids.SelectMany(t=>t.Cells).Where(c=>c.MergeOrigin is not null)

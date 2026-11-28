@@ -4,6 +4,12 @@ public sealed partial class ReaderWindow
 {
     static readonly Dictionary<string, string> EnglishDiagnosticMessages = new(StringComparer.Ordinal)
     {
+        ["DOC_BINARY_PROJECTED"] = "Binary Word content imported into the common document model. Word layout fidelity is unqualified.",
+        ["DOC_BINARY_TEXT_ONLY"] = "DOC · Main text only. Formatting and objects are omitted.",
+        ["DOC_BINARY_INVALID"] = "This file could not be read as a supported Word document.",
+        ["DOC_BINARY_ENCRYPTED"] = "This DOC document is encrypted or password-protected.",
+        ["DOC_BINARY_UNSUPPORTED"] = "This DOC variant is outside the supported Word 97–2003 profile.",
+        ["DOC_BINARY_LIMIT"] = "The DOC text exceeds the reader’s limits.",
         ["EXPORT_EPUB_AUXILIARY_ONCE"] = "Relevant auxiliary content appears once in reading order, without recurring page numbers.",
         ["EXPORT_EPUB_REFLOW_BREAK"] = "A page or column break was adapted for continuous reading.",
         ["EXPORT_EPUB_TAB_STOPS"] = "Tab spacing is preserved. The reading system adapts fixed tab positions.",
@@ -16,6 +22,7 @@ public sealed partial class ReaderWindow
         ["EXPORT_NOVA_BOOKMARK_END"] = "A bookmark without a resolved end is retained as a point anchor.",
         ["EXPORT_NOVA_CELL_BORDER"] = "An individual cell border uses the table style.",
         ["EXPORT_NOVA_CONTEXTUAL_SPACING"] = "Paragraph spacing is fixed using the surrounding DOCX paragraphs.",
+        ["EXPORT_NOVA_HIGHLIGHT_SHADING"] = "Visible highlighting is preserved. The shading it covers remains in the DOCX.",
         ["EXPORT_NOVA_IMAGE_ANCHOR"] = "The image uses a dedicated paragraph at its position in the flow.",
         ["EXPORT_NOVA_IMAGE_IN_AUXILIARY"] = "The image appears in the appendix with a reference from its source note or cell.",
         ["EXPORT_NOVA_IMAGE_SIZE"] = "The image is scaled proportionally to fit the available area.",
@@ -23,6 +30,7 @@ public sealed partial class ReaderWindow
         ["EXPORT_NOVA_LANGUAGE"] = "The text is preserved. Its proofing language exceeds the NOVA profile.",
         ["EXPORT_NOVA_LINE_SPACING"] = "Line spacing is converted to the relative values supported by OpusNova.",
         ["EXPORT_NOVA_LINK_IN_AUXILIARY"] = "The link label stays in the source note or cell.",
+        ["EXPORT_NOVA_LIST_GLYPH_UNRESOLVED"] = "The list marker uses a symbol font with no verified Unicode equivalent.",
         ["EXPORT_NOVA_LIST"] = "The list label becomes editable text with a fixed number.",
         ["EXPORT_NOVA_METADATA_CONVERSION"] = "The project keeps the title, author and dates. Subject, keywords and description remain in the DOCX.",
         ["EXPORT_NOVA_NESTED_NOTE"] = "The note body appears as editable text at the reference.",
@@ -60,6 +68,12 @@ public sealed partial class ReaderWindow
 
     static readonly Dictionary<string, string> FrenchDiagnosticMessages = new(StringComparer.Ordinal)
     {
+        ["DOC_BINARY_PROJECTED"] = "Contenu Word binaire importé dans le modèle documentaire commun. Fidélité de la disposition Word non qualifiée.",
+        ["DOC_BINARY_TEXT_ONLY"] = "DOC · Lecture du texte principal. Mise en forme et objets non restitués.",
+        ["DOC_BINARY_INVALID"] = "Ce fichier n’a pas pu être lu comme un document Word pris en charge.",
+        ["DOC_BINARY_ENCRYPTED"] = "Ce document DOC est chiffré ou protégé par un mot de passe.",
+        ["DOC_BINARY_UNSUPPORTED"] = "Cette variante du format DOC est hors du profil Word 97–2003 pris en charge.",
+        ["DOC_BINARY_LIMIT"] = "Le texte du DOC dépasse les limites du lecteur.",
         ["ATTRIBUTE_SEMANTICS_UNQUALIFIED"] = "Attribut XML conservé. Sa sémantique reste à qualifier.",
         ["BINARY_NOT_INTERPRETED"] = "Empreinte de la ressource binaire calculée. Son contenu reste opaque.",
         ["DUPLICATE_STYLE"] = "Identifiant de style ambigu.",

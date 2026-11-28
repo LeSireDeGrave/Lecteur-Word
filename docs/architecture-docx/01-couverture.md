@@ -1,6 +1,6 @@
 # Couverture actuelle et besoins du corpus
 
-Le relevé croise le code, les inventaires DocxCore et diagnostics C# RENDER-001, puis les résultats ENGINE-ABANDON-001. Les onze empreintes concordent. L’inspection et la lecture sont disponibles pour les onze copies. Les dix refus de composition conservent le flux simplifié. La référence Word de ces cas reste à constituer.
+Le tableau décrit la couverture du moteur et ses limites.
 
 | Domaine | Existe dans le lecteur actif | À améliorer | À construire |
 |---|---|---|---|

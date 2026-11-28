@@ -3,7 +3,7 @@
 Name:           lecteur-word
 Version:        %{lw_version}
 Release:        %{lw_release}
-Summary:        Read and export DOCX documents
+Summary:        Read and export DOC and DOCX documents
 License:        MIT AND OFL-1.1 AND Bitstream-Vera AND BSD-3-Clause AND Apache-2.0 AND FTL AND IJG AND Zlib AND libpng-2.0 AND (GPL-3.0-or-later WITH GCC-exception-3.1) AND LicenseRef-Adobe-DNG-SDK AND LicenseRef-LecteurWord-Branding
 AutoReqProv:    no
 Requires:       glibc, libgcc, libstdc++, ca-certificates, libbrotli, krb5-libs, libicu, openssl-libs, tzdata, zlib-ng-compat, fontconfig
@@ -11,7 +11,7 @@ Requires:       libX11, libICE, libSM, libXcursor, libXi, libXrandr, libXinerama
 Requires:       desktop-file-utils, shared-mime-info
 
 %description
-Read and inspect DOCX documents. Export to PDF, ODT, EPUB 3 and NOVA.
+Read and inspect DOC and DOCX documents. Export to PDF, ODT, EPUB 3, NOVA and Markdown.
 The application ships with its .NET runtime.
 
 %install

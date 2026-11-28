@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Rendering.SceneGraph;
@@ -41,7 +43,7 @@ public sealed partial class ReaderWindow
 
     Control ReadingTableScene(ReadableBlock block,ComposedPage scene,double scale)
     {
-        var canvas=new Canvas{Name="ReadingTableScene",Width=scene.Geometry.Width*scale,Height=scene.Geometry.Height*scale,
+        var canvas=new CopyReadingTable(scene,scale){Name="ReadingTableScene",Width=scene.Geometry.Width*scale,Height=scene.Geometry.Height*scale,
             Background=ReadingSurface,ClipToBounds=true};
         canvas.Children.Add(new TablePicture(scene,scale,ToSkia(Solid(ReadingSurface)),ReadingPageInk()){Width=canvas.Width,Height=canvas.Height,IsHitTestVisible=false});
         var cells=block.Children.SelectMany(row=>row.Children).ToDictionary(c=>c.Id,StringComparer.Ordinal);
@@ -60,6 +62,13 @@ public sealed partial class ReaderWindow
             marks.Set(CollectPageMarks(scene,ends),readingZoom);
             canvas.Children.Add(marks);
         }
+        canvas.Children.Add(new CopyReadingTableOverlay(this,scene,scale){IsHitTestVisible=false,Width=canvas.Width,Height=canvas.Height});
+        canvas.AddHandler(PointerPressedEvent,(_,e)=>
+        {
+            var point=e.GetPosition(canvas);
+            if(HitCopyPage(scene,new(point.X/scale,point.Y/scale),false) is {} caret&&BeginCopyDrag(e,caret))
+                readingList.Focus();
+        },RoutingStrategies.Tunnel);
         return canvas;
     }
 

@@ -17,7 +17,7 @@ public static partial class LayoutReader
                 foreach(var field in semantic.Fields)
                 {
                     token.ThrowIfCancellationRequested();
-                    if(!field.StructureVerified)continue;
+                    if(!field.StructureVerified&&!(field.EmptySlot&&PageFieldSyntax.ValidFlags(semantic,field)))continue;
                     nativeFieldTokens[field.Id]=field;
                     foreach(string id in field.InstructionIds)
                         if(semantic.ParentId(id) is {} instruction&&Is(nodes[instruction],"instrText")&&
@@ -28,12 +28,30 @@ public static partial class LayoutReader
                 }
             }
             if(!nativeFieldTokens.TryGetValue(node.Id,out var match))return false;
-            if(node.Id!=match.Id||readingStory)return true;
+            if(node.Id!=match.Id||readingStory||match.EmptySlot)return true;
             if(calculatedBodyFields?.Contains(match.Id)==true)return true;
+            if(AdvanceField.Read(semantic,match) is not null)return true;
             if(semantic.TocMarkerFields.Contains(match.Id))return true;
+            if(input.Manifest.Format=="legacyDoc"&&PageFieldSyntax.IsBinaryEmbedPreview(semantic,match))
+            {
+                Issue("PAGE_DOC_EMBED_PREVIEW",node,"L’aperçu enregistré est composé comme une image passive.",false);
+                return true;
+            }
 
             string? storedText=semantic.StoredText(match);
             bool stored=match.Command=="TOC"?!string.IsNullOrWhiteSpace(storedText):storedText is {Length:>0};
+            if(input.Manifest.Format=="legacyDoc"&&
+                match.Command=="SHAPE"&&PageFieldSyntax.ValidFlags(semantic,match)&&
+                PageFieldSyntax.Instruction(semantic,match)?.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)
+                    is (["SHAPE"] or ["SHAPE","\\*","MERGEFORMAT"])&&
+                match.StoredResultIds.All(id=>semantic.Element(id).Kind==SemanticKind.Drawing))
+                return true;
+            if(input.Manifest.Format=="legacyDoc"&&match.Command=="HYPERLINK"&&stored)
+            {
+                Issue("PAGE_DOC_LINK_STORED",node,
+                    "Le libellé enregistré est composé. La destination reste dans la source.",false);
+                return true;
+            }
             if(match.Command!="TC"&&stored&&(match.Locked||match.Command is "TOC" or "DOCPROPERTY"))
                 return true;
             if(match.Command is "PAGE" or "NUMPAGES" or "PAGEREF" or "REF" or "SECTIONPAGES")

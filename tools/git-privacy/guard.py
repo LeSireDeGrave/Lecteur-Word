@@ -32,6 +32,10 @@ PRIVATE_COMPONENTS = {
     "artifacts", "captures", "corpus", "qualification", "qualifications",
     "screenshots", "testresults", "reports", "private",
 }
+LOCAL_SOURCE_COMPONENTS = {"tests", "test", "testing", "fixtures", "samples", "examples",
+                           "exemples", "demos", "demonstrations", "testdata"}
+LOCAL_SOURCE_FILE = re.compile(r"(?:^test_.*\.py$|_test\.py$|(?:^|[^a-z])test(?:s)?\.(?:cs|csproj)$|tests?\.(?:cs|csproj)$)",
+                               re.IGNORECASE)
 PATTERNS = {
     "clé privée": rb"-----BEGIN [A-Z0-9 ]{0,60}PRIVATE KEY-----|PuTTY-User-Key-File-\d+:",
     "jeton fournisseur": rb"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|"
@@ -152,12 +156,27 @@ class Guard:
             return "document, image ou export non approuvé"
         return None
 
+    def local_source(self, path):
+        p = PurePosixPath(path.casefold())
+        return (any(part in LOCAL_SOURCE_COMPONENTS or part.startswith("demo-") for part in p.parts[:-1])
+                or bool(LOCAL_SOURCE_FILE.search(p.name))
+                or str(p) in self.policy.get("local_only_paths", ()))
+
+    def inspect_product_paths(self, raw, commit=None):
+        for name in raw.split(b"\0")[:-1]:
+            path = name.decode("utf-8", "surrogateescape")
+            if self.local_source(path):
+                self.reject("test, exemple ou outil de qualification réservé à l’arbre local", path, commit)
+
     def inspect_blob(self, oid, mode, path, commit=None):
         key = (oid, mode, path)
         if key in self.seen_blobs:
             return
         self.seen_blobs.add(key)
         self.inspect_text(path.encode("utf-8", "surrogateescape"), "<nom de fichier>", commit)
+        if self.local_source(path):
+            self.reject("test, exemple ou outil de qualification réservé à l’arbre local", path, commit)
+            return
         if mode not in {b"100644", b"100755", b"120000"}:
             self.reject("type Git non contrôlable", path, commit)
             return
@@ -197,6 +216,7 @@ class Guard:
     def inspect_identity_and_diff(self):
         self.inspect_identity(git("var", "GIT_AUTHOR_IDENT").rstrip(), "<auteur>")
         self.inspect_identity(git("var", "GIT_COMMITTER_IDENT").rstrip(), "<committer>")
+        self.inspect_product_paths(git("ls-files", "--cached", "-z"))
         self.inspect_diff(git("diff", "--cached", *DIFF))
 
     def inspect_message(self, data, path, commit=None):
@@ -251,6 +271,8 @@ class Guard:
             if set(previous) != {"0"}:
                 bases.add(self.peel(previous, inspect=False))
         if targets:
+            for oid in targets:
+                self.inspect_product_paths(git("ls-tree", "-r", "--name-only", "-z", oid), oid)
             revisions = "".join(oid + "\n" for oid in sorted(targets))
             revisions += "".join("^" + oid + "\n" for oid in sorted(bases))
             commits = subprocess.run(

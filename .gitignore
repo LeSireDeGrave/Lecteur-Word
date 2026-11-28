@@ -86,7 +86,7 @@ Thumbs.db
 /[Cc]orpus/
 /[Tt]est[Dd]ata/
 
-# Documents et archives de recette : les générateurs synthétiques restent du code
+# Documents et archives de recette
 *.doc
 *.docx
 *.docm
@@ -163,3 +163,34 @@ mots de passe.ods
 *.bak
 *.ico
 !src/LecteurWord/Assets/LecteurWord.ico
+
+# Qualification exclusivement locale
+[Tt]ests/
+[Tt]esting/
+[Ff]ixtures/
+[Ss]amples/
+[Ee]xamples/
+[Dd]emos/
+[Dd]emonstrations/
+[Ee]xemples/
+[Dd]emo-*/
+test_*.py
+*_test.py
+*Tests.cs
+*Tests.csproj
+*Test.cs
+*Test.csproj
+*.tar.zst
+*.zst
+/docs/architecture-docx/06-qualification.md
+/docs/architecture-docx/07-travaux.md
+/docs/architecture-docx/matrice-normative-v1.json
+/docs/moteur-experimental.md
+/docs/ux.md
+/tools/check-contract.py
+/tools/check-docx-conformance.py
+/tools/check-schema.py
+/tools/check-target.py
+/tools/qualify-cli.py
+/tools/qualify-export.py
+/tools/review-first-commit.py

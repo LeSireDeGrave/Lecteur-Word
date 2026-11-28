@@ -7,7 +7,10 @@ namespace LecteurWord.Flow;
 
 internal enum TextRole { Source, StoredField, FieldInstruction, Deleted, Inactive, Unsupported, Control }
 internal sealed record TextToken(SemanticSource Source, string? RunId, string? ParagraphId, string? StoryId,
-    TextRole Role, string? Original, string? Control, TextStyle? Style);
+    TextRole Role, string? Original, string? Control, TextStyle? Style)
+{
+    internal AdvanceField? Advance {get;init;}
+}
 internal readonly record struct TextSlice(SemanticSource Source, string? RunId, TextStyle Style, Utf16Span FragmentRange)
 {
     internal TextRole Role { get; init; }
@@ -24,6 +27,7 @@ internal readonly record struct TextControl(SemanticSource Source, int Offset, s
     internal TextStyle? Style { get; init; }
     internal TextFragment? Symbol { get; init; }
     internal TextFragment? NonBreakingHyphen { get; init; }
+    internal AdvanceField? Advance {get;init;}
 }
 internal readonly record struct TextInk(long Left, long Top, long Right, long Bottom);
 internal sealed record TextMetrics(long Width, long Ascent, long Descent, long LineGap, long Baseline, TextInk? Ink)
@@ -175,6 +179,7 @@ internal sealed partial class TypographySession : IDisposable
         var visibleFields=new HashSet<string>(StringComparer.Ordinal);
         var stored=new HashSet<string>(StringComparer.Ordinal);
         var operands=new HashSet<string>(StringComparer.Ordinal);
+        var advances=new Dictionary<string,AdvanceField>(StringComparer.Ordinal);
         var fields=model.Fields.ToDictionary(f=>f.Id,StringComparer.Ordinal);
         foreach(var field in model.Fields)
         {
@@ -185,13 +190,15 @@ internal sealed partial class TypographySession : IDisposable
                         model.Element(separator).Order<model.Element(field.Id).Order));
             if(visible)visibleFields.Add(field.Id);
             (visible?stored:operands).UnionWith(field.StoredResultIds);
+            if(field.ParentFieldId is null&&AdvanceField.Read(model,field) is {} advance)advances.TryAdd(field.Id,advance);
         }
         long chars=0;
         foreach (var e in model.Elements)
         {
             Check();
             bool text = e.Kind is SemanticKind.Text or SemanticKind.DeletedText or SemanticKind.FieldInstruction;
-            bool control = e.Kind is SemanticKind.Tab or SemanticKind.Break or SemanticKind.Symbol or SemanticKind.NoteCall or SemanticKind.NoteMark
+            AdvanceField? advance=advances.TryGetValue(e.Id,out var supportedAdvance)?supportedAdvance:null;
+            bool control = advance is not null||e.Kind is SemanticKind.Tab or SemanticKind.Break or SemanticKind.Symbol or SemanticKind.NoteCall or SemanticKind.NoteMark
                 or SemanticKind.NoteSeparatorRule or SemanticKind.NoteContinuationRule or SemanticKind.Drawing or SemanticKind.SoftHyphen or SemanticKind.NoBreakHyphen;
             if (!text && !control) continue;
             string? paragraph=null, run=null;
@@ -224,7 +231,7 @@ internal sealed partial class TypographySession : IDisposable
             if (role==TextRole.Unsupported)
                 Issue("TEXT_STORY_UNQUALIFIED",e.Id,"Texte conservé hors paragraphe Word qualifié.");
             result.Add(new(text ? model.TextSource(e.Id) : model.Source(e.Id),run,paragraph,e.StoryId,role,original,
-                control?e.Kind.ToString():null,style));
+                advance is not null?"Advance":control?e.Kind.ToString():null,advance is null?style:null){Advance=advance});
         }
         return result.ToImmutable();
     }

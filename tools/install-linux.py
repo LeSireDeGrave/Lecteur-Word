@@ -16,6 +16,7 @@ import uuid
 
 MANAGED = 'X-LecteurWord-Managed=true'
 RELEASE_NAME = re.compile(r'[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}-[a-f0-9]{6}')
+WORD_MIME_TYPES = ('application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
 
 
 def desktop_value(value):
@@ -33,22 +34,65 @@ def exec_argument(value):
     return desktop_value('"' + quoted + '"')
 
 
-def launcher(root, follow_updates=False):
+def launcher(root, follow_updates=False, mime_types=WORD_MIME_TYPES):
     executable = root / ('launch-latest' if follow_updates else 'current/LecteurWord')
     return '\n'.join([
         '[Desktop Entry]', 'Type=Application', 'Name=Lecteur Word',
         'GenericName=Lecteur de documents Word', 'GenericName[en]=Word document reader',
-        'Comment=Lire les documents DOCX avec Lecteur Word',
-        'Comment[en]=Read DOCX documents with Lecteur Word',
+        'Comment=Lire les documents DOC et DOCX avec Lecteur Word',
+        'Comment[en]=Read DOC and DOCX documents with Lecteur Word',
         'Exec=' + exec_argument(executable) + ' %f',
         'TryExec=' + desktop_value(executable),
         'Icon=' + desktop_value(root / 'current/desktop/lecteur-word.png'),
         'Path=' + desktop_value(root / 'current'),
         'Terminal=false', 'StartupNotify=false', 'StartupWMClass=LecteurWord',
         'Categories=Office;Viewer;',
-        'MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;',
-        'Keywords=Word;DOCX;Lecture;', MANAGED, '',
+        *(['MimeType=' + ';'.join(mime_types) + ';'] if mime_types else []),
+        'Keywords=Word;DOC;DOCX;Lecture;', MANAGED, '',
     ])
+
+
+def registration_types(application_file, data, home):
+    def entries(file, section):
+        try:
+            lines = file.read_text(encoding='utf-8').splitlines()
+        except (OSError, UnicodeError):
+            return {}
+        active = False
+        result = {}
+        for line in lines:
+            key, separator, value = line.strip().partition('=')
+            if key.startswith('['):
+                active = key == section
+            elif active and separator and key in (*WORD_MIME_TYPES, 'MimeType'):
+                result.setdefault(key, value.split(';'))
+        return result
+
+    previous = entries(application_file, '[Desktop Entry]').get('MimeType', [])
+    command = shutil.which('xdg-mime')
+    if not command:
+        return tuple(mime for mime in WORD_MIME_TYPES if mime in previous)
+
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    desktop = [name.lower() for name in os.environ.get('XDG_CURRENT_DESKTOP', '').split(':')
+               if re.fullmatch(r'[a-zA-Z0-9_-]+', name)]
+    filenames = [name + '-mimeapps.list' for name in desktop] + ['mimeapps.list']
+    defaults = [entries(folder / filename, '[Default Applications]')
+                for folder in (config, data / 'applications') for filename in filenames]
+    safe = []
+    for mime in WORD_MIME_TYPES:
+        if mime in previous:
+            safe.append(mime)
+            continue
+        try:
+            result = subprocess.run([command, 'query', 'default', mime], capture_output=True, text=True,
+                                    timeout=10, env={**os.environ, 'XDG_DATA_HOME': str(data)})
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        selected = result.stdout.strip()
+        if result.returncode == 0 and selected and any(selected in item.get(mime, []) for item in defaults):
+            safe.append(mime)
+    return tuple(safe)
 
 
 def following_launcher(root, updates):
@@ -269,6 +313,8 @@ def main():
             updates = args.follow_updates.resolve(strict=True)
             if not (updates / 'enabled').is_file():
                 raise ValueError('La mise à jour locale doit être activée.')
+    mime_types = registration_types(application_file, data, home)
+    content = launcher(root, follow_updates, mime_types)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     release, digest = copy_version(source, versions)
     switch_version(current, release)
@@ -279,7 +325,7 @@ def main():
         atomic_text(desktop_file, content, 0o755)
     if old_shortcut is not None and old_shortcut != desktop_file:
         old_shortcut.unlink(missing_ok=True)
-    plan.update(release=str(release), releaseSha256=digest)
+    plan.update(release=str(release), releaseSha256=digest, registeredMimeTypes=mime_types)
     atomic_text(marker, json.dumps(plan, ensure_ascii=False, indent=2) + '\n', 0o600)
     update_desktop_cache(applications)
     print(json.dumps(plan, ensure_ascii=False, indent=2))

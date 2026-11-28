@@ -13,7 +13,10 @@ internal readonly record struct PageRect(float Left,float Top,float Width,float 
     }
     internal bool Empty=>Width<=0||Height<=0;
 }
-internal sealed record PageCluster(Utf16Span ContextRange,PageRect Rect,ImmutableArray<SemanticSource> Sources,string Text);
+internal sealed record PageCluster(Utf16Span ContextRange,PageRect Rect,ImmutableArray<SemanticSource> Sources,string Text)
+{
+    internal bool RightToLeft {get;init;}
+}
 
 internal static class PageCoordinates
 {
@@ -59,7 +62,7 @@ internal static class PageCoordinates
                 sources.Add(s.Source with {Span=new(offset+a,offset+b)});
             }
             yield return new(new(f.ContextOffset+c.Start,f.ContextOffset+c.EndExclusive),
-                rect,sources.ToImmutable(),f.Text[c.Start..c.EndExclusive]);
+                rect,sources.ToImmutable(),f.Text[c.Start..c.EndExclusive]){RightToLeft=f.BidiLevel%2!=0};
         }
     }
 

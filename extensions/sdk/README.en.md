@@ -34,11 +34,11 @@ Package versions and compatibility bounds use `major.minor.patch`. The minimum i
 
 | `init` category | Feature | Permission declaration | Example |
 | --- | --- | --- | --- |
-| `theme` | `appearance.theme` | `[]` | [Forest](../demo-theme/) |
-| `language` | `appearance.translation` | `[]` | [Canadian French](../demo-language/) |
-| `statistics` | `reading.metrics` | `["document.metrics.read"]` | [Reading metrics](../demo-reading/) |
-| `navigation` | `reading.navigation` | `["document.navigation"]` | [Reading navigation](../demo-navigation/) |
-| `accessibility` | `reading.accessibility` | `[]` | [Magnified reading](../demo-accessibility/) |
+| `theme` | `appearance.theme` | `[]` | Forest |
+| `language` | `appearance.translation` | `[]` | Canadian French |
+| `statistics` | `reading.metrics` | `["document.metrics.read"]` | Reading metrics |
+| `navigation` | `reading.navigation` | `["document.navigation"]` | Reading navigation |
+| `accessibility` | `reading.accessibility` | `[]` | Magnified reading |
 
 All five payloads are declarative. The reader applies themes, translations and display preferences. The packaged kit includes the bilingual source strings in `messages-v1.json`. A bounded worker receives counters for statistics expressions. On Linux x86-64, seccomp blocks file and socket opens before the worker reads the request. Navigation actions use the reader’s built-in commands and index. Packages load no native code or scripts. Contributions do not receive DOCX paths or text. A failed version can be quarantined and explicitly restored in the manager. [Platform and contribution reference](../../docs/plateforme.md)
 

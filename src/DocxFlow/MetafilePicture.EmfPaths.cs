@@ -6,7 +6,12 @@ internal enum MetafilePathVerb { Move, Line, Cubic, Close }
 internal readonly record struct MetafilePathCommand(MetafilePathVerb Verb,MetafilePoint Point,
     MetafilePoint Second=default,MetafilePoint Third=default);
 internal sealed record MetafilePath(ImmutableArray<MetafilePathCommand> Commands,bool Winding);
-internal sealed record MetafileFill(MetafilePath Path,uint Rgb,MetafilePath? Clip);
+internal sealed record MetafileFill(MetafilePath Path,uint Rgb,MetafilePath? Clip)
+{
+    internal int Order {get;init;}=int.MaxValue;
+    internal bool Filled {get;init;}=true;
+    internal MetafilePen? Outline {get;init;}
+}
 
 internal static partial class MetafileReader
 {

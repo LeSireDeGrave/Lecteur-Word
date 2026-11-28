@@ -31,7 +31,8 @@ public sealed partial class ReaderWindow
         if(inspection is null){navItems.Children.Add(Explain(T("Aucun document","No document")));return;}
         string parts=LocalCount("properties.parts",inspection.Manifest.Parts.Count,"{0:N0} partie","{0:N0} parties","{0:N0} part","{0:N0} parts");
         string nodes=LocalCount("properties.nodes",inspection.Manifest.Nodes.Count,"{0:N0} élément","{0:N0} éléments","{0:N0} node","{0:N0} nodes");
-        navItems.Children.Add(Explain($"{fileName}\n{inspection.Manifest.Format}\n{parts}\n{nodes}\nSHA-256\n{inspection.Manifest.SourceSha256}"));
+        string format=DisplayWordFormat??inspection.Manifest.Format;
+        navItems.Children.Add(Explain($"{fileName}\n{format}\n{parts}\n{nodes}\nSHA-256\n{inspection.Manifest.SourceSha256}"));
         if(nativePageLease?.Snapshot is {} snapshot)
         {
             var render=snapshot.Rendering;
@@ -50,8 +51,10 @@ public sealed partial class ReaderWindow
         var names=fonts.Declarations.Select(d=>d.Family).Concat(fonts.Requests.Where(r=>!r.Theme).Select(r=>r.Value)).Concat(fonts.Theme.Where(t=>t.Family.Length>0).Select(t=>t.Family)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n=>n,StringComparer.OrdinalIgnoreCase).ToArray();
         var installed=names.Where(FontResolver.IsInstalled).ToArray();var missing=names.Where(n=>!FontResolver.IsInstalled(n)).ToArray();
         Add(T("Déclarées et référencées","Declared and referenced"),names.Select(n=>n));
-        Add(T("Disponibles sous Linux","Available on Linux"),installed);
-        Add(T("Absentes de Linux","Missing on Linux"),missing);
+        Add(OperatingSystem.IsWindows() ? T("Disponibles sous Windows","Available on Windows")
+            : T("Disponibles sous Linux","Available on Linux"),installed);
+        Add(OperatingSystem.IsWindows() ? T("Absentes de Windows","Missing on Windows")
+            : T("Absentes de Linux","Missing on Linux"),missing);
         var used=fonts.Uses.Where(u=>u.Resolution is not null).Select(u=>u.Resolution!).DistinctBy(r=>(r.RequestedFamily,r.UsedFamily,r.Status,r.Weight,r.Slant)).ToArray();
         Add(T("Faces réellement sélectionnées","Actual selected faces"),used.Select(r=>$"{r.RequestedFamily} → {r.UsedFamily}\n{r.Weight} / {r.Slant} · {r.Status}"));
         Add(T("Substitutions","Substitutions"),used.Where(r=>r.Status=="substituted").Select(r=>$"{r.RequestedFamily} → {r.UsedFamily}\n{r.Reason}"));

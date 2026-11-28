@@ -148,7 +148,8 @@ internal sealed partial class LineComposer : IDisposable
         {
             Check();
             bool isBreak=c.Kind=="Break";
-            long? width=c.Kind is "Tab" or "Break" or "SoftHyphen" or "NoBreakHyphen"?0:null;
+            long? width=c.Kind is "Tab" or "Break" or "SoftHyphen" or "NoBreakHyphen" or "Advance"?0:null;
+            if(c.Advance is {AbsoluteX:false,Horizontal:>0 and var offset})width=offset;
             if(Image(c) is {} image)width=ImageEmu(image.Width);
             if(c.Kind=="Drawing"&&(floatingPictures?.Contains(c.Source.NodeId)==true||
                 auxiliaryFloatingIds?.Contains(c.Source.NodeId)==true))width=0;
@@ -286,6 +287,27 @@ internal sealed partial class LineComposer : IDisposable
                         var alternative=BuildLine(p,props,source,atoms,bidi,bounds,ordinal,from,candidate,firstMarker,automatic:true);
                         if(alternative.Occupied is {} width&&width<=bounds.Width)
                         {line=alternative;end=candidate;break;}
+                    }
+                }
+            }
+            if(region.EmergencyCellWrap&&!p.RightToLeft&&line.Diagnostics.Any(issue=>issue.Code=="LINE_OVERFLOW")&&
+                atoms.NextTab[from]>=end)
+            {
+                int lastSafe=from;
+                for(int cut=from+1;cut<end;cut++)
+                {
+                    Check();
+                    if(atoms.Prefix[cut]-atoms.Prefix[from]>bounds.Width)break;
+                    if(SafeBefore(p,atoms.Items[cut])&&atoms.Items[cut-1].Fragment>=0)
+                        lastSafe=cut;
+                }
+                if(lastSafe>from)
+                {
+                    var fitted=BuildLine(p,props,source,atoms,bidi,bounds,ordinal,from,lastSafe,firstMarker);
+                    if(fitted.Occupied is not null&&!fitted.Diagnostics.Any(issue=>issue.Code=="LINE_OVERFLOW"))
+                    {
+                        end=lastSafe;
+                        line=fitted with{EmergencyWrapped=true};
                     }
                 }
             }

@@ -4,6 +4,10 @@ internal sealed partial class StructuredPublication
 {
     sealed record PlacedObject(ComposedPage Page,PlacedFloatingPicture[] Pictures,PlacedFloatingTextFrame[] Frames);
     readonly Dictionary<string,PlacedObject> floatingObjects=PlacedObjects(source);
+    readonly IReadOnlyDictionary<string,InlineImage> sourceImages=
+        (source.Pagination?.RulerModel?.Paragraphs??[]).SelectMany(p=>p.Runs)
+            .Where(run=>run.Image is not null).GroupBy(run=>run.Id,StringComparer.Ordinal)
+            .ToDictionary(runs=>runs.Key,runs=>runs.First().Image!,StringComparer.Ordinal);
     readonly Dictionary<string,InlineImage> storyImages=new(StringComparer.Ordinal);
     readonly Dictionary<string,InlineImage?> convertedObjects=new(StringComparer.Ordinal);
     readonly Dictionary<string,string> objectLabels=new(StringComparer.Ordinal);
@@ -86,10 +90,11 @@ internal sealed partial class StructuredPublication
     {
         if(convertedObjects.TryGetValue(id,out var previous))return previous;
         InlineImage? result=null;
-        if((placedImages.GetValueOrDefault(id)??storyImages.GetValueOrDefault(id)) is {} inline)
+        if((placedImages.GetValueOrDefault(id)??storyImages.GetValueOrDefault(id)??sourceImages.GetValueOrDefault(id)) is {} inline)
         {
             if(NativeImage(inline)||format!=ExportFormat.Nova&&VectorImage(inline))result=inline;
-            else result=Render(inline,source.Pages.FirstOrDefault()?.NativePainter);
+            else result=(format==ExportFormat.Nova?null:Composer.PublicationGroupVector(inline,token))??
+                Render(inline,source.Pages.FirstOrDefault()?.NativePainter);
             RememberLabel(id,inline);
         }
         else if(floatingObjects.GetValueOrDefault(id) is {} floating)
@@ -122,12 +127,19 @@ internal sealed partial class StructuredPublication
 
     void RememberLabel(string id,InlineImage image)
     {
+        if(image.DrawingPage is {} group)
+        {
+            var lines=group.FloatingTextFrames.SelectMany(f=>f.Content.DisplayLines.Select(l=>l.Text))
+                .Where(text=>!string.IsNullOrWhiteSpace(text)).ToArray();
+            if(lines.Length!=0)objectLabels.TryAdd(id,string.Join(" ",lines));
+            return;
+        }
         if(image.Diagram is not {} diagram)return;
         var labels=diagram.Shapes.SelectMany(s=>s.Text.Select(line=>line.Fragment.Text)).Where(s=>!string.IsNullOrWhiteSpace(s)).ToArray();
         if(labels.Length!=0)objectLabels.TryAdd(id,string.Join(" ",labels));
     }
 
-    internal static bool VectorImage(InlineImage image)=>image.VmlVector is not null||image.Diagram is not null||
+    internal static bool VectorImage(InlineImage image)=>image.PublicationVector is not null||image.VmlVector is not null||image.Diagram is not null||
         image.Metafile is not null&&image.Crop==default&&!image.FlipX&&!image.FlipY;
     internal static bool NativeImage(InlineImage image)=>image.RenderBytes.Length>0&&image.Crop==default&&image.Effects==default&&
         !image.FlipX&&!image.FlipY&&image.Orientation==1;

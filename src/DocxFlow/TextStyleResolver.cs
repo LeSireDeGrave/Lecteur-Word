@@ -30,7 +30,9 @@ internal sealed record TextStyle
     internal string Color { get; init; } = "auto";
     internal string Underline { get; init; } = "none";
     internal string UnderlineColor { get; init; } = "auto";
-    internal string? Background { get; init; }
+    internal string? Highlight { get; init; }
+    internal string? Shading { get; init; }
+    internal string? Background => Highlight ?? Shading;
     internal TextShadow? Shadow { get; init; }
     internal string Language { get; init; } = "und";
     internal string? EastAsianLanguage { get; init; }
@@ -208,13 +210,22 @@ internal sealed partial class TextStyleResolver(SemanticDocument model, Action<s
                     case "{" + W + "}strike" or "{" + W + "}dstrike" when Toggle(id)==false:break;
                     case "{" + W + "}em" when raw=="none":break;
                     case "{" + W + "}bdr" when raw is "none" or "nil":break;
+                    case "{" + W + "}highlight":
+                        string? highlight=HighlightRgb(raw);
+                        if (raw=="none" || highlight is not null)
+                        {
+                            style=style with {Highlight=highlight};
+                            Mark("highlight",id);
+                        }
+                        else Unknown(id);
+                        break;
                     case "{" + W + "}shd" when raw is "clear" or "nil":
                         string? fill=raw=="nil"?"auto":Color(id,Attr(id,"fill")??"auto",out _,
                             "themeFill","themeFillTint","themeFillShade");
                         if(fill is null)Unknown(id);
                         else
                         {
-                            style=style with{Background=fill=="auto"?null:fill};
+                            style=style with{Shading=fill=="auto"?null:fill};
                             Mark("background",id);
                         }
                         break;
@@ -285,6 +296,27 @@ internal sealed partial class TextStyleResolver(SemanticDocument model, Action<s
 
         void Mark(string property,string id) => origins[property] = model.Source(id);
     }
+
+    internal static string? HighlightRgb(string? value) => value switch
+    {
+        "black" => "000000",
+        "blue" => "0000FF",
+        "cyan" => "00FFFF",
+        "green" => "00FF00",
+        "magenta" => "FF00FF",
+        "red" => "FF0000",
+        "yellow" => "FFFF00",
+        "white" => "FFFFFF",
+        "darkBlue" => "000080",
+        "darkCyan" => "008080",
+        "darkGreen" => "008000",
+        "darkMagenta" => "800080",
+        "darkRed" => "800000",
+        "darkYellow" => "808000",
+        "darkGray" => "808080",
+        "lightGray" => "C0C0C0",
+        _ => null
+    };
 
     bool? Toggle(string id) => OnOff(Attr(id,"val"));
 

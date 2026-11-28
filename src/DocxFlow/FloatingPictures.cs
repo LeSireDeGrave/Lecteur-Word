@@ -9,6 +9,7 @@ internal sealed record FloatingPicture(string Id,InlineImage Image,string Horizo
 {
     internal FlowExclusion? Exclusion {get;init;}
     internal SideExclusion? SideExclusion {get;init;}
+    internal bool YFromParagraph {get;init;}
 }
 internal sealed record PlacedFloatingPicture(FloatingPicture Picture,string ParagraphId,float X,float Y)
 {
@@ -48,7 +49,8 @@ public static partial class LayoutReader
                 !overlap&&!side||
                 coordinates.Attributes.Count!=2||!Offset(Value(coordinates,"x"),out _)||!Offset(Value(coordinates,"y"),out _)||
                 !Position("positionH","column",out string hReference,out long x)||
-                !Position("positionV",topBottom||side?"paragraph":null,out string vReference,out long y))
+                !Position("positionV",topBottom||side||input.Manifest.Format=="legacyDoc"?
+                    "paragraph":null,out string vReference,out long y))
                 return Refuse();
             if(topBottom&&(vReference!="paragraph"||y!=0||hReference!="column"||behind||
                 !Distance("distT",out long _)||!Distance("distB",out long _)))
@@ -85,7 +87,8 @@ public static partial class LayoutReader
             if(issues.Skip(before).Any(i=>i.BlocksRendering))return null;
             var image=ReadInlineImage(drawing,handled);
             if(image is null)return null;
-            var picture=new FloatingPicture(drawing.Id,image,hReference,x,vReference=="margin",y,behind,order);
+            var picture=new FloatingPicture(drawing.Id,image,hReference,x,vReference=="margin",y,behind,order)
+                {YFromParagraph=vReference=="paragraph"};
             if(side)
             {
                 if(image.Effects.Top!=0)return Refuse();

@@ -20,5 +20,20 @@
     "target",
     "tools/verify-workspace.py",
     "tools/write-final-report.py"
+  ],
+  "local_only_paths": [
+    "docs/architecture-docx/06-qualification.md",
+    "docs/architecture-docx/07-travaux.md",
+    "docs/architecture-docx/matrice-normative-v1.json",
+    "docs/moteur-experimental.md",
+    "docs/ux.md",
+    "tools/check-contract.py",
+    "tools/check-docx-conformance.py",
+    "tools/check-schema.py",
+    "tools/check-target.py",
+    "tools/git-privacy/test_guard.py",
+    "tools/qualify-cli.py",
+    "tools/qualify-export.py",
+    "tools/review-first-commit.py"
   ]
 }

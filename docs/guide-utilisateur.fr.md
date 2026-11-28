@@ -48,7 +48,7 @@ Le bouton **A soulignée**, près des thèmes, règle la **Couleur du texte de l
 
 ## Exporter
 
-**DOCX → PDF / ODT / EPUB 3 / NOVA**
+**DOC et DOCX → PDF / ODT / EPUB 3 / NOVA / Markdown**
 
 Ouvrir **Exporter**, choisir un format et un fichier de destination, puis lire le précontrôle. Les réserves décrivent les adaptations, les conversions et les limites de conservation. Le lecteur demande une confirmation pour remplacer un fichier existant.
 
@@ -60,8 +60,11 @@ Le mode compatible est sélectionné à chaque ouverture de la fenêtre. **Optio
 | ODT | Modifier librement dans un traitement de texte compatible OpenDocument. |
 | EPUB 3 | Lire sur une liseuse et publier. Une couverture peut être ajoutée. |
 | NOVA | Écrire dans OpusNova. Le projet suit le schéma NOVA v27. |
+| Markdown | Conserver le texte, les liens et la structure, notamment les tableaux. Le précontrôle signale les limites de mise en forme, dont les couleurs et bordures des tableaux. |
 
 L’édition et la pagination Microsoft Word dépendent notamment des polices et des fonctions du document. Le lecteur propose les vues et les exports que son profil permet et indique les adaptations ou refus. Les **Propriétés du document** présentent les polices demandées, réellement utilisées, absentes ou substituées. L’outil de substitutions permet d’examiner certains glyphes historiques. Une substitution ou une version différente d’une police peut modifier les lignes et les pages.
+
+Les glyphes historiques non résolus gardent leur valeur source et sont signalés. Les WMF sans cadrage exploitable et les formes OfficeArt flottantes hors profil peuvent empêcher un export qui exige leur restitution. Le précontrôle indique les éléments concernés. EPUB et Markdown s’adaptent au support de lecture. NOVA conserve une structure éditable et signale les propriétés qu’il adapte ou omet.
 
 ## Reprise de session et signalement
 
@@ -83,4 +86,4 @@ Extraire séparément l’archive CLI. Conserver ensemble l’exécutable et les
   --source 'Chapitre révisé.docx' --output 'Chapitre révisé.nova'
 ```
 
-Les formats CLI sont `pdf`, `odt`, `epub3` et `nova`. Les événements JSON décrivent la progression, le précontrôle et le résultat. Le retour 0 indique une sortie publiée. Les retours 64, 65, 70, 74 et 130 signalent respectivement un usage incorrect, un refus de contenu ou de profil, une erreur interne, une erreur d’accès/écriture et une annulation. Utiliser `--overwrite` pour autoriser un remplacement et **Ctrl+C** pour annuler. Une application tierce peut configurer le chemin absolu de l’exécutable puis interroger `capabilities` avant de l’appeler.
+Les formats CLI sont `pdf`, `odt`, `epub3`, `nova` et `markdown`. Les événements JSON décrivent la progression, le précontrôle et le résultat. Le retour 0 indique une sortie publiée. Les retours 64, 65, 70, 74 et 130 signalent respectivement un usage incorrect, un refus de contenu ou de profil, une erreur interne, une erreur d’accès/écriture et une annulation. Utiliser `--overwrite` pour autoriser un remplacement et **Ctrl+C** pour annuler. Une application tierce peut configurer le chemin absolu de l’exécutable puis interroger `capabilities` avant de l’appeler.

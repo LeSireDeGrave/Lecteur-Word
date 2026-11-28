@@ -69,9 +69,15 @@ public sealed partial class ReaderWindow
                     gap.Reason+" · "+gap.Source.Location.PartUri+" "+gap.Source.Location.Path+
                     (gap.ContextRange is {} span?$" · UTF-16 [{span.Start}, {span.EndExclusive})":"")))};
             var go=new Button{Content=T("Aller au passage","Go to passage"),IsEnabled=false};
-            gaps.SelectionChanged+=(_,_)=>go.IsEnabled=IsSimplifiedReading&&
+            gaps.SelectionChanged+=(_,_)=>go.IsEnabled=readable?.Available==true&&
+                (IsSimplifiedReading||HasDocPageReservations)&&
                 gaps.SelectedItem is PagePlacementGap gap&&documentIndex?.BodyIndices.ContainsKey(gap.Source.NodeId)==true;
-            go.Click+=(_,_)=>{if(gaps.SelectedItem is PagePlacementGap gap)NavigateToBlock(gap.Source.NodeId);};
+            go.Click+=(_,_)=>
+            {
+                if(gaps.SelectedItem is not PagePlacementGap gap)return;
+                if(!IsSimplifiedReading)SetReadingView(ReadingView.Continuous);
+                NavigateToBlock(gap.Source.NodeId);
+            };
             navItems.Children.Add(new Expander{Header=T("Sources sans position de page","Sources without a page position"),
                 Content=new StackPanel{Children={gaps,go}}});
         }

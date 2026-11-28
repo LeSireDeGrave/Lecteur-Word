@@ -3,8 +3,8 @@
 Ces textes accompagnent les composants tiers. Le code original de Lecteur Word est couvert par [MIT](../../../LICENSE).
 
 - `01-Packages.txt` : ID, version, auteurs, copyright et licence déclarés dans les manifestes NuGet verrouillés du viewer ; texte MIT reproduit depuis SkiaSharp.
-- `02` : licence identique des wrappers SkiaSharp 3.119.4 et HarfBuzzSharp 8.3.1.3.
-- `03` : notices natives SkiaSharp 3.119.4, identiques octet pour octet à celles d’HarfBuzzSharp 8.3.1.3.
+- `02` correspond à la licence identique des wrappers SkiaSharp 3.119.4 et HarfBuzzSharp 15.0.0.
+- `03` reproduit les notices natives de SkiaSharp 3.119.4. Elles contiennent intégralement les notices des paquets HarfBuzzSharp 15.0.0 pour Linux, macOS et Windows, qui retirent uniquement la section libmicrohttpd.
 - `04` : notices de System.IO.Packaging 10.0.15.
 - `05` et `06` : licence et notices du runtime Microsoft.NETCore.App linux-x64 10.0.15 local. Le runtime réellement chargé est affiché séparément dans la référence du build.
 - `07` : licence fournie par Avalonia.Angle.Windows.Natives 2.1.27548.20260419 ; présence possible dans une distribution portable, sans chargement sous Linux.

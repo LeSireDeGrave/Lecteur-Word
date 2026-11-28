@@ -255,7 +255,7 @@ public sealed partial class ReaderWindow
             var layout=readingParagraphs.GetValueOrDefault(block.Id);
             var runs=layout?.Runs.GroupBy(r=>r.Id).ToDictionary(g=>g.Key,g=>g.First().Style,StringComparer.Ordinal);
             IBrush background=layout?.Properties.Shading is {} shade?Brush("#"+shade.Color):surface??ReadingSurface;
-            var text=new TextBlock{Name=block.Kind=="heading"?"ReadingHeading":"ReadingParagraph",Tag=block.Id,
+            var text=new CopyReadingText(this){Name=block.Kind=="heading"?"ReadingHeading":"ReadingParagraph",Tag=block.Id,
                 TextWrapping=TextWrapping.Wrap,Foreground=new SolidColorBrush(ReadingInk(Colors.Black,Solid(background)))};
             if(layout?.Properties.Shading is not null)text.Background=background;
             ConfigureReadingParagraph(text,block,layout,inCell);
@@ -269,7 +269,10 @@ public sealed partial class ReaderWindow
             if(budget.Truncated)ToolTip.SetTip(text,T("Affichage des marques limité dans ce passage","Formatting marks limited in this passage"));
             AddCopyPassage(text,block);
             AddReadingLinks(text,block);
-            return WithTerminalTabLeader(text,block,layout?.Properties);
+            AttachCopyReadingText(text);
+            var content=WithTerminalTabLeader(text,block,layout?.Properties);
+            return text.Ranges.Length==0?content:new Grid{Children={content,
+                new CopyReadingTextOverlay(text){IsHitTestVisible=false,Margin=text.Margin,ClipToBounds=true}}};
         }
         if(block.Hidden||IsFieldDetail(block))return new Border();
         if(block.Kind=="field")
@@ -303,7 +306,9 @@ public sealed partial class ReaderWindow
         if(block.Kind=="break"&&block.Text=="\n")
         {
             if(documentIndex?.Breaks.TryGetValue(block.Id,out var newline)==true)AddReadingMark(destination,"↵",budget,newline);
-            destination.Add(new LineBreak());return;
+            var lineBreak=new LineBreak();
+            SetCopyInlineSource(lineBreak,block.Id);
+            destination.Add(lineBreak);return;
         }
         if(block.Kind=="break"&&documentIndex?.BreakKinds.GetValueOrDefault(block.Id)=="page"&&
             documentIndex.Breaks.TryGetValue(block.Id,out var pageBreak))
@@ -396,7 +401,7 @@ public sealed partial class ReaderWindow
         }
     }
 
-    void AddReadingLinks(TextBlock text,ReadableBlock block)
+    void AddReadingLinks(CopyReadingText text,ReadableBlock block)
     {
         if(readable is null)return;
         var links=Descendants(block).Where(b=>b.Kind=="link"&&b.LinkTarget?.StartsWith('#')==true&&BlockText(b).Trim().Length>0)
@@ -412,12 +417,7 @@ public sealed partial class ReaderWindow
             text.Cursor=new Cursor(StandardCursorType.Hand);
             text.Focusable=true;
             ToolTip.SetTip(text,T("Aller à « ","Go to “")+label+T(" »","”"));
-            text.PointerReleased+=(_,e)=>
-            {
-                if(e.InitialPressMouseButton!=MouseButton.Left)return;
-                FollowReadingBookmark(name);
-                e.Handled=true;
-            };
+            text.FollowLink=()=>FollowReadingBookmark(name);
             text.KeyDown+=(_,e)=>
             {
                 if(e.Key!=Key.Enter)return;

@@ -28,6 +28,9 @@ internal sealed record FloatingTextFrame(string Id,SourceLocation Drawing,string
     internal RunningDrawing? RunningDrawing {get;init;}
     internal bool BottomAligned {get;init;}
     internal int ChildOrder {get;init;}
+    internal string Primitive {get;init;}="rectangle";
+    internal bool FlipX {get;init;}
+    internal bool FlipY {get;init;}
     internal SideExclusion? Exclusion=>Square is {} wrap?wrap.At(X,Y,Width,Height) with
         {ClipToSheet=AutoFit&&!WrapText&&Rotation==0}:null;
     internal (float X,float Y) PageOrigin(PageGeometry page,int physicalPage,float paragraphTop,

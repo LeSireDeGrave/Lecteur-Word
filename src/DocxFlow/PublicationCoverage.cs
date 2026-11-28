@@ -18,9 +18,10 @@ internal sealed partial class StructuredPublication
         bool raster=image.ResourceId.StartsWith("publication:",StringComparison.Ordinal);
         Represent(inline.Source.NodeId,raster?PublicationRepresentation.Presentation:
             VectorImage(image)?PublicationRepresentation.Compatible:PublicationRepresentation.Native);
-        if(!raster||image.ResourceId.EndsWith(":graphics",StringComparison.Ordinal)||
-            floatingObjects.GetValueOrDefault(inline.Source.NodeId) is not {} drawing)return;
-        foreach(var frame in drawing.Frames.Where(frame=>frame.Frame.StoryId.Length>0&&frame.Content.Lines.Count>0))
+        if((!raster&&image.PublicationVector is null)||image.ResourceId.EndsWith(":graphics",StringComparison.Ordinal))return;
+        var frames=placedImages.GetValueOrDefault(inline.Source.NodeId)?.DrawingPage?.FloatingTextFrames??
+            floatingObjects.GetValueOrDefault(inline.Source.NodeId)?.Frames??[];
+        foreach(var frame in frames.Where(frame=>frame.Frame.StoryId.Length>0&&frame.Content.Lines.Count>0))
             foreach(var element in InventoriedContent([frame.Frame.StoryId],followNotes:false))
                 Represent(element.Id,PublicationRepresentation.Presentation);
     }

@@ -86,7 +86,8 @@ public static partial class Composer
         }
         catch(LayoutFailure failure)
         {
-            return new([], [new(failure.Message,failure.SourceLocation,"Contraintes de placement incompatibles. Provenance et texte conservés.",true)]);
+            return new([], [new(failure.Message,failure.SourceLocation,failure.Detail.Length==0?
+                "Contraintes de placement incompatibles. Provenance et texte conservés.":failure.Detail,true)]);
         }
         catch(TableWidthFailure failure)
         {
@@ -196,10 +197,13 @@ public static partial class Composer
 
     static MeasuredLine MeasureNative(LayoutParagraph paragraph,ComposedLine line)
     {
+        var p=paragraph.Properties;
+        if(line.Cut==LineCutKind.Page&&line.Parts is [{Control.Kind:"Break"}]&&
+            line.Generated.IsEmpty&&line.Boxes.IsEmpty&&paragraph.List is null&&!p.HasBorders&&p.Shading is null)
+            return new([],"",0,0,0,"",true){Native=line,ManualBreakOnly=true};
         if(line.Height is not {} heightEmu||line.Ascent is not {} ascent||line.Descent is not {} descent||line.Occupied is not {} width)
             throw new LayoutFailure("PAGE_LINE_WITHOUT_MEASUREMENT",paragraph.Source);
         float natural=PageComposer.Points(heightEmu);
-        var p=paragraph.Properties;
         float height=p.LineRule switch
         {
             "exact"=>p.Line/20,
@@ -225,11 +229,11 @@ public static partial class Composer
     }
 
     static PageLine PositionNative(MeasuredLine line,LayoutParagraph paragraph,float origin,float top,
-        float left,float upper,float right,float bottom,string? cell=null,bool repeated=false)
+        float left,float upper,float right,float bottom,string? cell=null,bool repeated=false,bool clipToCell=false)
     {
         var native=line.Native!;
         float baseline=top+line.Ascent;
-        if(line.ClipToLineBox&&(top<upper-.01f||top+line.Height>bottom+.01f))
+        if(!clipToCell&&line.ClipToLineBox&&(top<upper-.01f||top+line.Height>bottom+.01f))
             throw new LayoutFailure("PAGE_LINE_BOX_OUTSIDE",paragraph.Source);
         foreach(var placement in native.Visual)
         {
@@ -243,16 +247,16 @@ public static partial class Composer
         foreach(var decoration in native.Generated)
             if(decoration.Fragment.Measure?.Metrics.Ink is {} ink)
             {
-                Check(ink,decoration.X,0);
-                Check(ink,decoration.X+(decoration.Count-1)*decoration.Step,0);
+                Check(ink,decoration.X,decoration.Y);
+                Check(ink,decoration.X+(decoration.Count-1)*decoration.Step,decoration.Y);
             }
         foreach(var underline in native.Underlines)Check(underline.Ink,0,0);
         foreach(var box in native.Boxes)
         {
-            float x=origin+PageComposer.Points(box.X),y=baseline-PageComposer.Points(box.Height);
+            float x=origin+PageComposer.Points(box.X),y=baseline+PageComposer.Points(box.Y-box.Height);
             if(!native.Region.AllowHorizontalOverflow&&(x-box.Image.Effects.Left<left-.01f||
                 x+PageComposer.Points(box.Width)+box.Image.Effects.Right>right+.01f)||
-                !line.ClipToLineBox&&(y<upper-.01f||baseline>bottom+.01f))
+                !clipToCell&&!line.ClipToLineBox&&(y<upper-.01f||baseline+PageComposer.Points(box.Y)>bottom+.01f))
                 throw new LayoutFailure("PAGE_INLINE_OUTSIDE",box.Source.Location);
         }
         PlacedParagraphShading? shading=null;
@@ -267,10 +271,12 @@ public static partial class Composer
         {
             Native=native,NativeOffsetX=origin,NativeTop=top,Height=line.Height,ClipToLineBox=line.ClipToLineBox,SourceBreak=line.SourceBreak,
             HasExplicitPageBreak=line.PageBreak,Section=paragraph.Section,CellId=cell,IsRepeated=repeated,
+            SheetClip=clipToCell?new(left,upper,right-left,bottom-upper):null,
+            ClippedByExactRow=clipToCell&&(top<upper-.01f||top+line.Height>bottom+.01f),
             ParagraphShading=shading,
             Images=native.Boxes.Select(b=>new PageImage(b.Source.NodeId,b.Image,
                 origin+PageComposer.Points(b.X),
-                baseline-PageComposer.Points(b.Height)+b.Image.Effects.Top){IsRepeated=repeated}).ToImmutableArray(),
+                baseline+PageComposer.Points(b.Y-b.Height)+b.Image.Effects.Top){IsRepeated=repeated}).ToImmutableArray(),
             Tabs=native.Tabs.Select(t=>new PageTab(t.Source.NodeId,t.Source.Location,origin+PageComposer.Points(t.From),
                 origin+PageComposer.Points(t.To),t.Stop.Kind.ToString().ToLowerInvariant())).ToImmutableArray()
         };
@@ -279,7 +285,7 @@ public static partial class Composer
         {
             if(!native.Region.AllowHorizontalOverflow&&(origin+PageComposer.Points(x+ink.Left)<left-.01f||
                 origin+PageComposer.Points(x+ink.Right)>right+.01f)||
-               !line.ClipToLineBox&&(baseline+PageComposer.Points(y+ink.Top)<upper-.01f||baseline+PageComposer.Points(y+ink.Bottom)>bottom+.01f))
+               !clipToCell&&!line.ClipToLineBox&&(baseline+PageComposer.Points(y+ink.Top)<upper-.01f||baseline+PageComposer.Points(y+ink.Bottom)>bottom+.01f))
                 throw new LayoutFailure("PAGE_GLYPH_OUTSIDE",paragraph.Source);
         }
     }

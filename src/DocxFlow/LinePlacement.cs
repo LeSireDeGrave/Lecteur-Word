@@ -24,7 +24,9 @@ internal sealed partial class LineComposer
         if(pageField is null)
             while(trim>line.Start&&p.Context[trim-1]==' ')trim--;
         var slots=new List<Slot>();
-        long ascent=0,descent=0,gap=0;
+        long ascent=0,descent=0,gap=0,verticalAdvance=0;
+        bool absoluteX=parts.Any(part=>part.Control?.Advance is {AbsoluteX:true});
+        bool advanceBidi=p.RightToLeft||levels.Any(item=>(item&1)!=0);
         for(int i=0;i<parts.Length;i++)
         {
             Check();
@@ -34,10 +36,22 @@ internal sealed partial class LineComposer
                 if(c.Style?.Background is not null)return Unknown("LINE_CONTROL_SHADING_UNQUALIFIED",c.Source);
                 byte level=levels[c.Offset-line.Start];
                 var slot=new Slot(i,-1,level,0,0,0,0,false,false,'\0',c.Kind=="Tab"?c:null,null);
+                if(c.Advance is {} command)
+                {
+                    if(advanceBidi)
+                        return Unknown("LINE_ADVANCE_BIDI_UNQUALIFIED",c.Source);
+                    long dy=command.AbsoluteY?0:command.Vertical??0;
+                    verticalAdvance=checked(verticalAdvance+dy);
+                    if(Math.Abs(verticalAdvance)>ImageEmu(1584))
+                        return Unknown("LINE_ADVANCE_VERTICAL_LIMIT",c.Source);
+                    slots.Add(slot with{Width=command.AbsoluteX?0:command.Horizontal??0,Height=dy});
+                    continue;
+                }
                 if(Image(c) is {} image)
                 {
                     slot=slot with {Width=ImageEmu(image.Width)};
-                    ascent=Math.Max(ascent,ImageEmu(image.ReservedHeight));
+                    ascent=Math.Max(ascent,ImageEmu(image.ReservedHeight)+Math.Max(0,-verticalAdvance));
+                    descent=Math.Max(descent,Math.Max(0,verticalAdvance));
                 }
                 if(c.Symbol is {Measure:{} symbol} fragmentSymbol)
                 {
@@ -121,6 +135,7 @@ internal sealed partial class LineComposer
         }
         if(ascent==0&&descent==0)
         {
+            verticalAdvance=0;
             var mark=Decoration("paragraphMetrics"," ",p.MarkStyle,source,(byte)(p.RightToLeft?1:0));
             if(mark is null)return Unknown("LINE_MARK_METRICS",source);
             Include(mark.Fragment.Measure!);
@@ -131,6 +146,7 @@ internal sealed partial class LineComposer
         if(marker is not null)
         {
             generated.Add(marker with{X=marker.X+bounds.Region.Left});
+            verticalAdvance=0;
             Include(marker.Fragment.Measure!);
         }
         var boxes=ImmutableArray.CreateBuilder<LineInlineBox>();
@@ -145,6 +161,8 @@ internal sealed partial class LineComposer
             while(last<slots.Count&&slots[last].Tab is null){Check();last++;}
             var field=slots.GetRange(first,last-first);
             Order(field);
+            if(absoluteX&&pending is {} previousTab)
+                return Unknown("LINE_ADVANCE_ABSOLUTE_TAB",previousTab.Source);
             if(pending is {} tab)
             {
                 var stop=NextStop(props,bounds,pen,out var outside);
@@ -175,6 +193,19 @@ internal sealed partial class LineComposer
                 visualTabs.Add((tab,stop,pen,target));
                 pen=target;
             }
+            long fieldEnd=pen;
+            for(int i=0;i<field.Count;i++)
+            {
+                var slot=field[i];
+                if(slot.Part>=0&&parts[slot.Part].Control is {Advance:{AbsoluteX:true,Horizontal:{} target}} command)
+                {
+                    long next=bounds.Region.Left+target;
+                    if(next<bounds.Region.Left||next>bounds.Right)
+                        return Unknown("LINE_ADVANCE_ABSOLUTE_OUTSIDE",command.Source);
+                    field[i]=slot=slot with{Width=next-fieldEnd};
+                }
+                fieldEnd+=slot.Width;
+            }
             visualSlots.AddRange(field);
             if(last<slots.Count)
             {
@@ -182,7 +213,7 @@ internal sealed partial class LineComposer
                 pending=slots[last].Tab;
             }
             else break;
-            pen+=field.Sum(s=>s.Width);
+            pen=fieldEnd;
             first=last+1;
         }
         // Pen above stopped before the final field. A second pass positions every visual slot with
@@ -207,7 +238,7 @@ internal sealed partial class LineComposer
             alignmentWidth-=lastTab.To-lastTab.From;
         long free=bounds.Width-alignmentWidth;
         if(!bounds.Region.AllowHorizontalOverflow&&bounds.Region.CenteredImageOverhang==0)free=Math.Max(0,free);
-        long shift=props.Alignment switch
+        long shift=absoluteX?0:props.Alignment switch
         {
             LineAlignment.Right=>free,
             LineAlignment.Center=>free/2,
@@ -260,9 +291,10 @@ internal sealed partial class LineComposer
             }
             if(slot.Part>=0)
             {
-                placed.Add(new(slot.Part,slot.Cluster,pen,pen-slot.PenX,baselineY-slot.PenY,slot.Width,slot.Height,expansion[i]));
+                placed.Add(new(slot.Part,slot.Cluster,pen,pen-slot.PenX,baselineY-slot.PenY,slot.Width,slot.Height,expansion[i])
+                    {BaselineOffset=baselineY});
                 if(parts[slot.Part].Control is {} control&&Image(control) is {} image)
-                    boxes.Add(new(control.Source,pen,slot.Width,ImageEmu(image.ReservedHeight),image));
+                    boxes.Add(new(control.Source,pen,slot.Width,ImageEmu(image.ReservedHeight),image){Y=baselineY});
                 if(slot.Cluster>=0&&!slot.Trailing&&slot.Width+expansion[i]>0&&
                     parts[slot.Part].Fragment is {Style.Underline:"single" or "double"} text)
                 {
@@ -270,7 +302,7 @@ internal sealed partial class LineComposer
                     underlineMetrics??=[];
                     if(!underlineMetrics.TryGetValue(slot.Part,out var stroke))
                     {
-                        if(p.RightToLeft||(slot.Level&1)!=0||session.UnderlineInk(text) is not {} measured)
+                        if(p.RightToLeft||(slot.Level&1)!=0||session.UnderlineInk(text,useRaisedBaseline:true) is not {} measured)
                             return Unknown("PAGE_INLINE_DECORATION_PENDING",origin);
                         underlineMetrics.Add(slot.Part,stroke=measured);
                     }
@@ -286,7 +318,7 @@ internal sealed partial class LineComposer
                         return Unknown("PAGE_INLINE_DECORATION_PENDING",origin);
                     AddUnderline(d.Fragment,origin,stroke,pen,pen+slot.Width,baselineY);
                 }
-                generated.Add(d with{X=pen});
+                generated.Add(d with{X=pen,Y=baselineY});
             }
             pen+=slot.Width+expansion[i];
             baselineY+=slot.Height;
@@ -313,8 +345,8 @@ internal sealed partial class LineComposer
         void Include(TextMeasure measure)
         {
             var m=measure.Metrics;
-            ascent=Math.Max(ascent,Math.Max(m.Ascent,m.Ink is {} box?-box.Top:0));
-            descent=Math.Max(descent,Math.Max(m.Descent,m.Ink?.Bottom??0));
+            ascent=Math.Max(ascent,Math.Max(m.Ascent,m.Ink is {} box?-box.Top:0)+Math.Max(0,-verticalAdvance));
+            descent=Math.Max(descent,Math.Max(m.Descent,m.Ink?.Bottom??0)+Math.Max(0,verticalAdvance));
             gap=Math.Max(gap,m.LineGap);
         }
         Geometry? Unknown(string code,SemanticSource origin)
@@ -434,7 +466,8 @@ internal sealed partial class LineComposer
     }
 
     /// <summary>Uses the recorded placements; no call to SKFont.MeasureText or second shaping.</summary>
-    internal void Paint(SKCanvas canvas,ComposedLine line,float x,float baseline,SKColor automaticColor,SKColor? background=null,Func<SKColor,SKColor,SKColor>? ink=null)
+    internal void Paint(SKCanvas canvas,ComposedLine line,float x,float baseline,SKColor automaticColor,
+        SKColor? background=null,Func<SKColor,SKColor,SKColor>? ink=null,bool outlineText=false)
     {
         ObjectDisposedException.ThrowIf(disposed,this);
         session.CheckOwner(document,model);
@@ -447,12 +480,12 @@ internal sealed partial class LineComposer
             {
                 if(slot.Cluster<0||slot.AdvanceX+slot.ExtraAfter<=0||
                     line.Parts[slot.Part].Fragment is not {Style.Background:{} color,Measure:{} measure} fragment)continue;
-                DrawBackground(color,measure.Metrics,fragment.Style.BaselineShift,slot.X,slot.AdvanceX+slot.ExtraAfter);
+                DrawBackground(color,measure.Metrics,fragment.Style.BaselineShift-PageComposer.Points(slot.BaselineOffset),slot.X,slot.AdvanceX+slot.ExtraAfter);
             }
             foreach(var entry in line.Generated)
                 if(entry.Fragment is {Style.Background:{} color,Measure:{} measure})
                     for(int i=0;i<entry.Count;i++)
-                        DrawBackground(color,measure.Metrics,entry.Fragment.Style.BaselineShift,entry.X+i*entry.Step,measure.Metrics.Width);
+                        DrawBackground(color,measure.Metrics,entry.Fragment.Style.BaselineShift-PageComposer.Points(entry.Y),entry.X+i*entry.Step,measure.Metrics.Width);
 
             void DrawBackground(string color,TextMetrics metrics,float shift,long left,long width)
             {
@@ -495,13 +528,15 @@ internal sealed partial class LineComposer
                         glyphs.Add(g with {X=g.X+p.GlyphOriginX,Y=g.Y+p.GlyphOriginY});
                     }
                 }
-                session.Paint(canvas,fragment with{Measure=measure with{Glyphs=glyphs.ToImmutable()}},x,baseline,automaticColor,shadowOnly,background,ink);
+                session.Paint(canvas,fragment with{Measure=measure with{Glyphs=glyphs.ToImmutable()}},x,baseline,
+                    automaticColor,shadowOnly,background,ink,outlineText);
             }
             foreach(var d in line.Generated)
             {
                 if(shadowOnly&&d.Fragment.Style.Shadow is not {Alpha:>0})continue;
                 for(int i=0;i<d.Count;i++)
-                    session.Paint(canvas,d.Fragment,x+(float)(d.X+i*d.Step)/TypographySession.EmuPerPoint,baseline,automaticColor,shadowOnly,background,ink);
+                    session.Paint(canvas,d.Fragment,x+(float)(d.X+i*d.Step)/TypographySession.EmuPerPoint,baseline+PageComposer.Points(d.Y),
+                        automaticColor,shadowOnly,background,ink,outlineText);
             }
         }
     }

@@ -55,27 +55,85 @@ public static class DocumentInspector
     }
 
     public static InspectionResult InspectDocument(string input, InspectionOptions? options = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) => InspectFile(input, options ?? new(), cancellationToken, false);
+
+    internal static InspectionResult InspectReaderDocument(string input, InspectionOptions options, CancellationToken token) =>
+        InspectFile(input, options, token, true);
+
+    static InspectionResult InspectFile(string input, InspectionOptions options, CancellationToken token, bool readLegacyDoc)
     {
-        options ??= new();
         options.Validate();
+        return InspectSnapshot(options, token, budget =>
+        {
+            bool shared=false;
+            using var file=readLegacyDoc&&OperatingSystem.IsWindows()&&Path.GetExtension(input).Equals(".doc",StringComparison.OrdinalIgnoreCase)
+                ?InputFile.ReadWindowsDocument(input,out shared):InputFile.Read(input);
+            if (file.Length > options.MaxZipBytes) throw new Refusal("ZIP_SIZE_LIMIT");
+            byte[] snapshot=ReadBounded(file,options.MaxZipBytes,budget);
+            if(shared)
+            {
+                file.Position=0;
+                Span<byte> compare=stackalloc byte[8192];
+                for(int offset=0;offset<snapshot.Length;)
+                {
+                    budget.Check();
+                    int count=file.Read(compare[..Math.Min(compare.Length,snapshot.Length-offset)]);
+                    if(count==0||!compare[..count].SequenceEqual(snapshot.AsSpan(offset,count)))
+                        throw new Refusal("DOC_SOURCE_CHANGED");
+                    offset+=count;
+                }
+                if(file.ReadByte()!=-1)throw new Refusal("DOC_SOURCE_CHANGED");
+            }
+            return snapshot;
+        }, readLegacyDoc);
+    }
+
+    static InspectionResult InspectSnapshot(InspectionOptions options, CancellationToken cancellationToken,
+        Func<Budget, byte[]> snapshotReader, bool readLegacyDoc, Budget? sharedBudget = null)
+    {
         var manifest = new InspectionManifest { Budgets = options };
         var media = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
         var metafiles = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         long metafileBytes=0;
         var fontParts = new SortedDictionary<string,byte[]>(StringComparer.Ordinal);
-        var budget = new Budget(options, cancellationToken);
+        var budget = sharedBudget ?? new Budget(options, cancellationToken);
         try
         {
             budget.Check(true);
             // A bounded immutable snapshot prevents SDK reads observing a concurrently modified file.
-            using var file = InputFile.Read(input);
-            if (file.Length > options.MaxZipBytes) throw new Refusal("ZIP_SIZE_LIMIT");
-            byte[] snapshot = ReadBounded(file, options.MaxZipBytes, budget);
+            byte[] snapshot = snapshotReader(budget);
             manifest.SourceSha256 = Hash(snapshot);
             if (snapshot.AsSpan().StartsWith(new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 }))
             {
-                manifest.Format = CompoundClassifier.Classify(snapshot, () => budget.Check(true));
+                LegacyDoc.Projected? doc = null;
+                manifest.Format = CompoundClassifier.Classify(snapshot, () => budget.Check(true), readLegacyDoc
+                    ? read =>
+                    {
+                        manifest.Format = "legacyDoc";
+                        try
+                        {
+                            var source=LegacyDoc.Read(read,()=>budget.Check(true));
+                            doc=LegacyDoc.Project(source,()=>budget.Check(true));
+                        }
+                        catch (InvalidDataException) { throw new LegacyDoc.Refused("DOC_BINARY_INVALID"); }
+                    }
+                    : null);
+                if (doc is not null)
+                {
+                    if(doc.Package.Length>options.MaxZipBytes)throw new Refusal("DOC_BINARY_LIMIT");
+                    var projected = InspectSnapshot(options, cancellationToken,
+                        _ => doc.Package, false, budget);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!projected.Manifest.InspectionComplete)
+                        throw new Refusal(projected.Manifest.Diagnostics.Last().Code);
+                    projected.Manifest.Format = "legacyDoc";
+                    projected.Manifest.SourceSha256 = manifest.SourceSha256;
+                    Add(projected.Manifest, "DOC_BINARY_PROJECTED", Coverage.Untested, null,
+                        "Binary Word content imported into the common document model. Word layout fidelity is unqualified.");
+                    foreach(string feature in doc.Limitations)
+                        Add(projected.Manifest,"DOC_BINARY_UNMAPPED",Coverage.Untested,null,"Unmapped binary Word content: "+feature);
+                    return projected;
+                }
                 throw new Refusal(manifest.Format switch
                 {
                     "encryptedOffice" => "ENCRYPTED_OFFICE", "legacyDoc" => "LEGACY_DOC",
@@ -249,6 +307,7 @@ public static class DocumentInspector
                 "Inventory completed; Word layout, import mapping and OOXML schema validity are not qualified.");
         }
         catch (OperationCanceledException) { Fail(manifest, "CANCELLED"); }
+        catch (LegacyDoc.Refused refusal) { Fail(manifest, refusal.Message); }
         catch (Refusal refusal) { Fail(manifest, refusal.Code); }
         catch (XmlException) { Fail(manifest, "UNSAFE_OR_MALFORMED_XML"); }
         catch (InvalidDataException) { Fail(manifest, "INVALID_ZIP"); }

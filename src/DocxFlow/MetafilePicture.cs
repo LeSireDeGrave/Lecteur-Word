@@ -9,7 +9,12 @@ internal sealed record MetafileStroke(ImmutableArray<MetafilePoint> Points,Metaf
 {
     internal int Order {get;init;}
 }
-internal sealed record MetafileText(string Outline,uint Rgb,int Order,string RequestedFace,string UsedFace,bool SimulatedItalic);
+internal sealed record MetafileText(string Outline,uint Rgb,int Order,string RequestedFace,string UsedFace,bool SimulatedItalic)
+{
+    internal PageRect? Clip {get;init;}
+    internal PageRect? Background {get;init;}
+    internal uint BackgroundRgb {get;init;}=0xffffff;
+}
 
 internal sealed record MetafilePicture(int Left,int Top,int Width,int Height,
     ImmutableArray<MetafileStroke> Strokes)
@@ -17,6 +22,11 @@ internal sealed record MetafilePicture(int Left,int Top,int Width,int Height,
     internal ImmutableArray<MetafileFill> Fills {get;init;}=[];
     internal ImmutableArray<MetafileText> Texts {get;init;}=[];
     internal ushort? BaselineSixteenths {get;init;}
+    internal IEnumerable<(MetafileStroke? Stroke,MetafileText? Text,MetafileFill? Fill,int Order)> PaintingOrder()=>
+        Strokes.Select(s=>(Stroke:(MetafileStroke?)s,Text:(MetafileText?)null,Fill:(MetafileFill?)null,s.Order))
+            .Concat(Texts.Select(t=>(Stroke:(MetafileStroke?)null,Text:(MetafileText?)t,Fill:(MetafileFill?)null,t.Order)))
+            .Concat(Fills.Select(f=>(Stroke:(MetafileStroke?)null,Text:(MetafileText?)null,Fill:(MetafileFill?)f,f.Order)))
+            .OrderBy(mark=>mark.Order);
 }
 
 internal static partial class MetafileReader
@@ -26,21 +36,31 @@ internal static partial class MetafileReader
     internal static bool IsMetafile(string contentType) =>
         contentType is "image/wmf" or "image/x-wmf" or "image/emf" or "image/x-emf";
 
-    internal static MetafilePicture Read(ReadOnlySpan<byte> data,string type,CancellationToken token) =>
-        type is "image/wmf" or "image/x-wmf"?ReadWmf(data,token):ReadEmf(data,token);
+    internal static MetafilePicture Read(ReadOnlySpan<byte> data,string type,CancellationToken token,bool binaryDoc=false) =>
+        type is "image/wmf" or "image/x-wmf"?ReadWmf(data,token,binaryDoc):ReadEmf(data,token);
 
-    static MetafilePicture ReadWmf(ReadOnlySpan<byte> data,CancellationToken token)
+    static MetafilePicture ReadWmf(ReadOnlySpan<byte> data,CancellationToken token,bool binaryDoc)
     {
         // MS-WMF 2.3.2.3 and 2.3.2.2. The placeable box supplies explicit playback bounds.
         const int placeable=22,header=18;
-        if(data.Length<placeable+header||U32(data,0)!=0x9ac6cdd7||U16(data,4)!=0||U16(data,14)==0||U32(data,16)!=0)
-            throw Invalid("En-tête WMF placeable absent ou invalide.");
-        ushort checksum=0;
-        for(int i=0;i<20;i+=2)checksum^=U16(data,i);
-        if(checksum!=U16(data,20))throw Invalid("Somme de contrôle de l’en-tête WMF incohérente.");
-        int left=I16(data,6),top=I16(data,8),right=I16(data,10),bottom=I16(data,12);
-        var picture=new Builder(left,top,right,bottom);
-        data=data[placeable..];
+        int left,top,right,bottom,mapRecord=0;
+        bool standard=binaryDoc&&data.Length>=4&&U32(data,0)!=0x9ac6cdd7;
+        if(standard)
+        {
+            if(!ReadWmfWindow(data,token,out left,out top,out right,out bottom,out mapRecord))
+                throw Invalid("Fenêtre logique du WMF binaire absente ou hors profil.");
+        }
+        else
+        {
+            if(data.Length<placeable+header||U32(data,0)!=0x9ac6cdd7||U16(data,4)!=0||U16(data,14)==0||U32(data,16)!=0)
+                throw Invalid("En-tête WMF placeable absent ou invalide.");
+            ushort checksum=0;
+            for(int i=0;i<20;i+=2)checksum^=U16(data,i);
+            if(checksum!=U16(data,20))throw Invalid("Somme de contrôle de l’en-tête WMF incohérente.");
+            left=I16(data,6);top=I16(data,8);right=I16(data,10);bottom=I16(data,12);
+            data=data[placeable..];
+        }
+        var picture=new Builder(left,top,right,bottom,binaryDoc);
         uint largest=U32(data,12);
         int objectCount=U16(data,10);
         if(U16(data,0) is not (1 or 2)||U16(data,2)!=9||U16(data,4) is not (0x100 or 0x300)||
@@ -48,7 +68,9 @@ internal static partial class MetafileReader
             throw Invalid("En-tête WMF ou table d’objets hors profil.");
         using var text=new WmfTextPlayback(token);
         var objects=new object?[objectCount];
-        int selectedPen=-1,selectedFont=-1;
+        int selectedPen=-1,selectedFont=-1,selectedBrush=-1;
+        uint? brush=0xffffff;
+        bool winding=false;
         var comments=new WmfComments(right-left,bottom-top);
         int count=0;
         uint largestSeen=0;
@@ -68,7 +90,15 @@ internal static partial class MetafileReader
                 case 0x0000 when values.IsEmpty&&cursor==data.Length&&largestSeen==largest:
                     if(!comments.Complete)throw Invalid("Enveloppe WMF de commentaires d’application incomplète.");
                     return picture.Finish(text.Outlines) with{BaselineSixteenths=comments.Baseline};
-                case 0x0103 when values.Length==2&&U16(values,0)==1: // MM_TEXT
+                case 0x0103 when !standard&&values.Length==2&&U16(values,0)==1: // MM_TEXT
+                    break;
+                case 0x0103 when standard&&count==mapRecord&&values.Length==2&&U16(values,0)==8: // MM_ANISOTROPIC
+                    break;
+                case 0x0104 when binaryDoc&&values.Length is 2 or 4&&U16(values,0)==13&&
+                    (values.Length==2||U16(values,2)==0): // R2_COPYPEN
+                    break;
+                case 0x0106 when binaryDoc&&values.Length==2&&U16(values,0) is 1 or 2:
+                    winding=U16(values,0)==2;
                     break;
                 case 0x020b when values.Length==4&&I16(values,2)==left&&I16(values,0)==top:
                 case 0x020c when values.Length==4&&I16(values,2)==right-left&&I16(values,0)==bottom-top:
@@ -80,7 +110,13 @@ internal static partial class MetafileReader
                     int width=I16(values,2);
                     if(index<0||U16(values,0)!=0||width is <0 or >512||U16(values,4)!=0||!WmfRgb(U32(values,6),out uint rgb))
                         throw Invalid("Stylet WMF hors profil ou table d’objets pleine.");
-                    objects[index]=new MetafilePen(Math.Max(1,width),rgb);
+                    objects[index]=new WmfPen(new(Math.Max(1,width),rgb));
+                    break;
+                case 0x02fc when binaryDoc&&values.Length==8:
+                    int brushSlot=Array.IndexOf(objects,null);
+                    if(brushSlot<0||U16(values,0) is not (0 or 1)||!WmfRgb(U32(values,2),out uint fillRgb))
+                        throw Invalid("Pinceau WMF hors profil.");
+                    objects[brushSlot]=new WmfBrush(U16(values,0)==0?fillRgb:null);
                     break;
                 case 0x02fb when values.Length==50:
                     int slot=Array.IndexOf(objects,null);
@@ -91,12 +127,13 @@ internal static partial class MetafileReader
                     int selected=U16(values,0);
                     if(selected>=objects.Length||objects[selected] is null)
                         throw Invalid("Sélection d’un objet WMF absent ou hors profil.");
-                    if(objects[selected] is MetafilePen pen){selectedPen=selected;picture.Pen=pen;}
+                    if(objects[selected] is WmfPen pen){selectedPen=selected;picture.Pen=pen.Value;}
+                    else if(objects[selected] is WmfBrush fill){selectedBrush=selected;brush=fill.Color;}
                     else {selectedFont=selected;text.Font=(WmfLogicalFont)objects[selected]!;}
                     break;
                 case 0x01f0 when values.Length==2:
                     int removed=U16(values,0);
-                    if(removed>=objects.Length||objects[removed] is null||removed==selectedPen||removed==selectedFont)
+                    if(removed>=objects.Length||objects[removed] is null||removed==selectedPen||removed==selectedFont||removed==selectedBrush)
                         throw Invalid("Suppression d’un objet WMF absent ou encore sélectionné.");
                     objects[removed]=null;
                     break;
@@ -105,6 +142,7 @@ internal static partial class MetafileReader
                     text.Transparent=U16(values,0)==1;
                     break;
                 case 0x0201 when values.Length==4:
+                    text.BackgroundColor=U32(values,0);
                     break;
                 case 0x0209 when values.Length==4:
                     text.Color=U32(values,0);
@@ -126,8 +164,16 @@ internal static partial class MetafileReader
                     for(int i=0;i<points;i++)stroke.Add(new(I16(values,2+4*i),I16(values,4+4*i)));
                     picture.Add(stroke.MoveToImmutable());
                     break;
+                case 0x0324 when binaryDoc&&values.Length>=2:
+                    int vertices=U16(values,0);
+                    if(vertices<3||values.Length!=2+4*vertices)throw Invalid("Polygone WMF mal dimensionné.");
+                    picture.Polygon(values[2..],vertices,brush,winding);
+                    break;
+                case 0x0418 or 0x041b when binaryDoc&&values.Length==8:
+                    picture.Primitive(I16(values,6),I16(values,4),I16(values,2),I16(values,0),function==0x0418,brush);
+                    break;
                 case 0x0a32:
-                    text.Place(values,picture);
+                    text.Place(values,picture,binaryDoc);
                     break;
                 case 0x0626 when values.Length>=8&&U16(values,0)==15&&U16(values,2)>=4&&
                     values.Length==4+((U16(values,2)+1)&~1):
@@ -140,6 +186,49 @@ internal static partial class MetafileReader
             }
         }
         throw Invalid("Fin WMF absente.");
+    }
+
+    sealed record WmfPen(MetafilePen Value);
+    sealed record WmfBrush(uint? Color);
+
+    static bool ReadWmfWindow(ReadOnlySpan<byte> data,CancellationToken token,out int left,out int top,
+        out int right,out int bottom,out int mapRecord)
+    {
+        left=top=right=bottom=mapRecord=0;
+        bool hasOrigin=false,hasExtent=false;
+        int width=0,height=0;
+        for(int cursor=18,count=1;count<=MaxRecords&&cursor<=data.Length-6;count++)
+        {
+            token.ThrowIfCancellationRequested();
+            uint words=U32(data,cursor);
+            if(words<3||2L*words>data.Length-cursor)return false;
+            // Paint state can precede the window declaration. Its payload is still validated during playback.
+            switch(U16(data,cursor+4))
+            {
+                case 0x0102 or 0x0104 or 0x0106 or 0x0201:
+                    break;
+                case 0x0103 when mapRecord==0&&words==4&&U16(data,cursor+6)==8:
+                    mapRecord=count;
+                    break;
+                case 0x020b when mapRecord!=0&&!hasOrigin&&words==5:
+                    left=I16(data,cursor+8);top=I16(data,cursor+6);
+                    hasOrigin=true;
+                    break;
+                case 0x020c when mapRecord!=0&&!hasExtent&&words==5:
+                    width=I16(data,cursor+8);height=I16(data,cursor+6);
+                    hasExtent=true;
+                    break;
+                default:
+                    return false;
+            }
+            if(hasOrigin&&hasExtent)
+            {
+                right=left+width;bottom=top+height;
+                return width>0&&height>0;
+            }
+            cursor+=(int)(2*words);
+        }
+        return false;
     }
 
     // PALETTERGB and RGB have the same value on this direct-colour device.
@@ -237,15 +326,19 @@ internal static partial class MetafileReader
     sealed class Builder
     {
         readonly int left,top,width,height;
+        readonly bool clipOutside;
         readonly ImmutableArray<MetafileStroke>.Builder strokes=ImmutableArray.CreateBuilder<MetafileStroke>();
+        readonly ImmutableArray<MetafileFill>.Builder fills=ImmutableArray.CreateBuilder<MetafileFill>();
         MetafilePoint? current;
         int points;
         internal MetafilePen Pen {get;set;}=new(1,0);
         internal int Order {get;set;}
         internal MetafilePoint? Current=>current;
+        internal int Left=>left;
+        internal int Top=>top;
         internal void UpdateTextPosition(MetafilePoint point)=>current=point;
 
-        internal Builder(int left,int top,long right,long bottom)
+        internal Builder(int left,int top,long right,long bottom,bool clipOutside=false)
         {
             if(right-left is <1 or >32768||bottom-top is <1 or >32768)
                 throw Invalid("Cadre du métafichier hors limites.");
@@ -253,6 +346,7 @@ internal static partial class MetafileReader
             this.top=top;
             width=(int)(right-left);
             height=(int)(bottom-top);
+            this.clipOutside=clipOutside;
         }
 
         internal void Move(MetafilePoint point)
@@ -281,6 +375,48 @@ internal static partial class MetafileReader
             strokes.Add(new(stroke,Pen){Order=Order});
         }
 
+        internal void Polygon(ReadOnlySpan<byte> data,int count,uint? brush,bool winding)
+        {
+            Reserve(count);
+            var commands=ImmutableArray.CreateBuilder<MetafilePathCommand>(count+1);
+            for(int i=0;i<count;i++)
+                commands.Add(new(i==0?MetafilePathVerb.Move:MetafilePathVerb.Line,Relative(I16(data,4*i),I16(data,4*i+2))));
+            commands.Add(new(MetafilePathVerb.Close,default));
+            AddPath(commands.MoveToImmutable(),brush,winding);
+        }
+
+        internal void Primitive(int x0,int y0,int x1,int y1,bool ellipse,uint? brush)
+        {
+            if(x1<=x0||y1<=y0)throw Invalid("Dimensions de la forme WMF invalides.");
+            var a=Relative(x0,y0);
+            var b=Relative(x1,y1);
+            if(!ellipse)
+            {
+                Reserve(4);
+                AddPath([new(MetafilePathVerb.Move,a),new(MetafilePathVerb.Line,new(b.X,a.Y)),
+                    new(MetafilePathVerb.Line,b),new(MetafilePathVerb.Line,new(a.X,b.Y)),new(MetafilePathVerb.Close,default)],brush,true);
+                return;
+            }
+            Reserve(13);
+            int x=(a.X+b.X)/2,y=(a.Y+b.Y)/2;
+            int dx=(int)Math.Round((b.X-a.X)*.276142375),dy=(int)Math.Round((b.Y-a.Y)*.276142375);
+            AddPath([new(MetafilePathVerb.Move,new(x,a.Y)),
+                new(MetafilePathVerb.Cubic,new(x+dx,a.Y),new(b.X,y-dy),new(b.X,y)),
+                new(MetafilePathVerb.Cubic,new(b.X,y+dy),new(x+dx,b.Y),new(x,b.Y)),
+                new(MetafilePathVerb.Cubic,new(x-dx,b.Y),new(a.X,y+dy),new(a.X,y)),
+                new(MetafilePathVerb.Cubic,new(a.X,y-dy),new(x-dx,a.Y),new(x,a.Y)),new(MetafilePathVerb.Close,default)],brush,true);
+        }
+
+        void AddPath(ImmutableArray<MetafilePathCommand> commands,uint? brush,bool winding)=>
+            fills.Add(new(new(commands,winding),brush.GetValueOrDefault(),null){Order=Order,Filled=brush.HasValue,Outline=Pen});
+
+        MetafilePoint Relative(int x,int y)
+        {
+            if((long)x-left is < -4096 or > 36864||(long)y-top is < -4096 or > 36864)
+                throw Invalid("Forme WMF hors du budget de découpage.");
+            return new(x-left,y-top);
+        }
+
         internal void CheckTextInk(float x0,float y0,float x1,float y1)
         {
             const int overhang=4096;
@@ -291,13 +427,15 @@ internal static partial class MetafileReader
 
         internal MetafilePicture Finish(ImmutableArray<MetafileText> texts=default)
         {
-            if(strokes.Count==0&&texts.IsDefaultOrEmpty)throw Invalid("Aucun tracé visible dans le métafichier.");
-            return new(left,top,width,height,strokes.ToImmutable()){Texts=texts.IsDefault?[]:texts};
+            if(strokes.Count==0&&fills.Count==0&&texts.IsDefaultOrEmpty)throw Invalid("Aucun tracé visible dans le métafichier.");
+            return new(left,top,width,height,strokes.ToImmutable()){Texts=texts.IsDefault?[]:texts,Fills=fills.ToImmutable()};
         }
 
         void Check(MetafilePoint point)
         {
-            if((long)point.X-left<0||(long)point.X-left>=width||(long)point.Y-top<0||(long)point.Y-top>=height)
+            int margin=clipOutside?4096:0;
+            if((long)point.X-left< -margin||(long)point.X-left>=width+margin||
+                (long)point.Y-top< -margin||(long)point.Y-top>=height+margin)
                 throw Invalid("Point hors du cadre du métafichier.");
         }
     }

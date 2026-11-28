@@ -4,7 +4,7 @@ namespace LecteurWord.Flow;
 
 internal sealed unsafe class TextUnicode
 {
-    // ICU belongs to the host, as in .NET's Linux globalization. Only this profile requires it.
+    // Use the host ICU on both platforms. Windows system ICU exports unversioned symbols.
     static readonly Lazy<TextUnicode?> instance = new(Load);
     internal static TextUnicode Instance => instance.Value ?? throw new InvalidDataException("TEXT_ICU_UNAVAILABLE");
 
@@ -23,9 +23,9 @@ internal sealed unsafe class TextUnicode
     internal string Version { get; }
     internal string UnicodeVersion { get; }
 
-    TextUnicode(nint library, int major)
+    TextUnicode(nint library, string suffix)
     {
-        nint Symbol(string name) => NativeLibrary.GetExport(library, name + "_" + major);
+        nint Symbol(string name) => NativeLibrary.GetExport(library, name + suffix);
         bidiOpen = (delegate* unmanaged[Cdecl]<nint>)Symbol("ubidi_open");
         bidiClose = (delegate* unmanaged[Cdecl]<nint, void>)Symbol("ubidi_close");
         bidiSet = (delegate* unmanaged[Cdecl]<nint, char*, int, byte, byte*, int*, void>)Symbol("ubidi_setPara");
@@ -51,17 +51,51 @@ internal sealed unsafe class TextUnicode
 
     static TextUnicode? Load()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            // Resolve only the Windows system library, never a DLL from the document or working directory.
+            string path = Path.Combine(Environment.SystemDirectory, "icu.dll");
+            return NativeLibrary.TryLoad(path, out nint library) ? Bind(library, "") : null;
+        }
         if (!OperatingSystem.IsLinux()) return null;
         for (int version = 80; version >= 72; version--)
         {
             if (!NativeLibrary.TryLoad("libicuuc.so." + version, out nint library)) continue;
-            try { return new(library, version); }
-            catch (EntryPointNotFoundException) { NativeLibrary.Free(library); }
+            if (Bind(library, "_" + version) is {} unicode) return unicode;
         }
         return null;
+
+        static TextUnicode? Bind(nint library, string suffix)
+        {
+            try { return new(library, suffix); }
+            catch (EntryPointNotFoundException) { NativeLibrary.Free(library); return null; }
+        }
     }
 
     internal bool IsIgnorable(int scalar) => hasProperty(scalar, 5 /* UCHAR_DEFAULT_IGNORABLE_CODE_POINT */) != 0;
+
+    internal static Utf16Span? WordRange(ReadOnlySpan<char> text,int offset)
+    {
+        if(instance.Value is not {} unicode||(uint)offset>=(uint)text.Length)return null;
+        fixed(char* input=text)
+        {
+            int status=0;
+            nint iterator=unicode.breakOpen(1 /* UBRK_WORD */,null,input,text.Length,&status);
+            if(iterator==0)return null;
+            try
+            {
+                if(status>0)return null;
+                int start=0;
+                for(int end=unicode.breakNext(iterator);end>start&&end<=text.Length;end=unicode.breakNext(iterator))
+                {
+                    if(offset<end)return unicode.breakStatus(iterator)>=100?new(start,end):null;
+                    start=end;
+                }
+                return null;
+            }
+            finally { unicode.breakClose(iterator); }
+        }
+    }
 
     internal string Script(int scalar)
     {

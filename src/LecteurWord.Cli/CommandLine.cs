@@ -12,7 +12,7 @@ internal sealed record CommandLine(string Source,string Destination,PublicationR
         for(int position=1;position<args.Length;position++)
         {
             string flag=args[position];
-            if(flag is "--overwrite" or "--pdf-provenance" or "--cover-first-image")
+            if(flag is "--overwrite" or "--pdf-provenance" or "--cover-first-image" or "--markdown-text-only" or "--markdown-yaml")
             {
                 if(!switches.Add(flag))throw new UsageError("CLI_DUPLICATE_OPTION",flag);
                 continue;
@@ -33,6 +33,7 @@ internal sealed record CommandLine(string Source,string Destination,PublicationR
         var format=Required("--format") switch
         {
             "pdf"=>ExportFormat.Pdf,"odt"=>ExportFormat.Odt,"epub3"=>ExportFormat.Epub3,"nova"=>ExportFormat.Nova,
+            "markdown" or "md"=>ExportFormat.Markdown,
             _=>throw new UsageError("CLI_UNKNOWN_FORMAT","--format")
         };
         if(Number("--nova-version",int.MaxValue) is int novaVersion&&
@@ -56,10 +57,12 @@ internal sealed record CommandLine(string Source,string Destination,PublicationR
             throw new UsageError("CLI_EPUB_OPTION_FORMAT","--format");
         if(cover is not null&&useFirstImage)
             throw new UsageError("CLI_CONFLICTING_COVER_OPTIONS","--cover");
+        bool textOnly=switches.Contains("--markdown-text-only"),yaml=switches.Contains("--markdown-yaml");
+        if((textOnly||yaml)&&format!=ExportFormat.Markdown)throw new UsageError("CLI_MARKDOWN_OPTION_FORMAT","--format");
         if(!Path.GetExtension(destination).Equals("."+Publications.Extension(format),StringComparison.OrdinalIgnoreCase))
             throw new UsageError("CLI_DESTINATION_EXTENSION","--output");
         return new(Path.GetFullPath(source),Path.GetFullPath(destination),new(format,first,last,useFirstImage,
-            quality??101,provenance,Policy:policy),cover is null?null:Path.GetFullPath(cover),switches.Contains("--overwrite"));
+            quality??101,provenance,Policy:policy,MarkdownTextOnly:textOnly,MarkdownYaml:yaml),cover is null?null:Path.GetFullPath(cover),switches.Contains("--overwrite"));
 
         string Required(string flag)=>values.TryGetValue(flag,out string? value)?value:
             throw new UsageError("CLI_MISSING_OPTION",flag);

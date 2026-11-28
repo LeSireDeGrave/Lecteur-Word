@@ -24,6 +24,25 @@ internal sealed partial class StructuredPublication
 
     bool TryStructuredField(SemanticField field,TextToken[] items,List<(int Index,Inline Item)> parts,HashSet<string> replaced)
     {
+        if(field.EmptySlot&&PageFieldSyntax.ValidFlags(model,field))
+        {
+            Reserve("EXPORT_EMPTY_FIELD",model.Source(field.Id),
+                "Le champ contient uniquement des marqueurs et une instruction vide. Il ne porte aucun texte visible.");
+            return true;
+        }
+        if(AdvanceField.Read(model,field) is {} advance)
+        {
+            if(field.ParentFieldId is null)
+            {
+                if(format==ExportFormat.Nova||advance.Horizontal is not null||advance.AbsoluteY||
+                    items.Any(item=>item.Role==TextRole.Control&&item.Control=="Drawing"))
+                    Reserve("EXPORT_ADVANCE_REFLOW",model.Source(field.Id),
+                        "Le contenu reste éditable. La position de l’instruction ADVANCE est adaptée au flux de lecture.");
+                else Feature("advance",PublicationRetention.Structured,model.Source(field.Id).Location,
+                    "Le déplacement vertical relatif est repris dans la présentation du texte.");
+            }
+            return true;
+        }
         if(!field.StructureVerified||field.Locked)return false;
         var origin=model.Source(field.Id);
         int order=model.Element(field.Id).Order;
@@ -32,7 +51,7 @@ internal sealed partial class StructuredPublication
             if(entry.SelectingTocIds.IsEmpty)return false;
             if(Odt)
                 parts.Add((order,new(origin,entry.Label,null,null,Field:"TC",NumberFormat:entry.Level.ToString(CultureInfo.InvariantCulture))));
-            else if(format==ExportFormat.Epub3)
+            else if(format is ExportFormat.Epub3 or ExportFormat.Markdown)
             {
                 string destination=Id(field.Id);
                 parts.Add((order,new(origin,null,null,null,Anchor:destination)));
@@ -64,7 +83,7 @@ internal sealed partial class StructuredPublication
         }
         bool folio=field.Command is "PAGE" or "NUMPAGES" or "SECTIONPAGES" or "PAGEREF";
         if(!Odt&&folio&&syntax is not null&&
-            (reflowStory||format==ExportFormat.Nova&&IsRunningStory(field)||format==ExportFormat.Epub3&&
+            (reflowStory||Markdown&&field.Command!="PAGEREF"||format==ExportFormat.Nova&&IsRunningStory(field)||format==ExportFormat.Epub3&&
                 field.Command=="PAGEREF"&&field.ParentFieldId is {} parent&&model.Fields.Any(f=>f.Id==parent&&f.Command=="TOC")))
         {
             replaced.UnionWith(field.StoredResultIds);

@@ -64,7 +64,7 @@ public sealed class AboutWindow:Window
         ReaderAppearance.Use(novaFormat,TextBlock.ForegroundProperty,ReaderAppearance.Secondary);
         content.Children.Add(novaFormat);
         var features=new UniformGrid{Name="AboutFeatures",Columns=2};
-        foreach (string label in new[]{T("Lecture DOCX autonome","Standalone DOCX reader"),
+        foreach (string label in new[]{T("Documents Word","Word documents"),
             T("20 langues","20 languages"),T("Thèmes personnalisables","Customizable themes"),
             T("Extensions communautaires","Community extensions")})
             features.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,2,10,3),FontSize=13,TextWrapping=TextWrapping.Wrap});
@@ -120,7 +120,8 @@ public sealed class AboutWindow:Window
             (ExportFormat.Pdf,"PDF",T("Partager et imprimer","Share and print")),
             (ExportFormat.Odt,"ODT",T("Modifier librement","Edit freely")),
             (ExportFormat.Epub3,"EPUB 3",T("Lire et publier","Read and publish")),
-            (ExportFormat.Nova,"NOVA",T("Écrire dans OpusNova","Write in OpusNova"))
+            (ExportFormat.Nova,"NOVA",T("Écrire dans OpusNova","Write in OpusNova")),
+            (ExportFormat.Markdown,"Markdown (.md)",T("Publier du texte structuré","Publish structured text"))
         };
         foreach(var (format,label,description) in items)
         {
@@ -138,7 +139,7 @@ public sealed class AboutWindow:Window
             ReaderAppearance.Use(tile,Border.BorderBrushProperty,ReaderAppearance.Line);
             formats.Children.Add(tile);
         }
-        var summary=new TextBlock{Text="DOCX → PDF / ODT / EPUB 3 / NOVA",Name="AboutConversion",
+        var summary=new TextBlock{Text="DOC / DOCX → PDF / ODT / EPUB 3 / NOVA / Markdown",Name="AboutConversion",
             FlowDirection=FlowDirection.LeftToRight,TextWrapping=TextWrapping.Wrap,FontSize=15,FontWeight=FontWeight.SemiBold};
         var overview=new Border{Name="AboutConversionOverview",Padding=new Thickness(12),CornerRadius=new CornerRadius(7),
             Child=new StackPanel{Spacing=9,Children={summary,formats}}};

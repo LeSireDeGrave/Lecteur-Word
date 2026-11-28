@@ -54,7 +54,7 @@ La référence est conservée sans conversion, en **1672 × 941 pixels**. Son [e
 | Composant | État réel du prototype |
 |---|---|
 | **Inspection DOCX** | Contrôles ZIP/OPC/XML, inventaire structuré avec provenance, diagnostics, manifeste JSON v1 et SHA-256 des médias. |
-| **Lecture** | Un DOCX dont les pages sont qualifiées ouvre en Page simple, avec Double page accessible dès l’ouverture. Le moteur couvre un profil expérimental de paragraphes latins, listes, tabulations, tableaux et images. Hors profil, le lecteur affiche un diagnostic et propose la lecture continue sur choix explicite si le contenu est lisible. L’import DOC binaire est prévu pour la V2. |
+| **Lecture** | Un DOCX dont les pages sont qualifiées ouvre en Page simple, avec Double page accessible dès l’ouverture. Le moteur couvre un profil expérimental de paragraphes latins, listes, tabulations, tableaux et images. Hors profil, le lecteur affiche un diagnostic et propose la lecture continue sur choix explicite si le contenu est lisible. Dans l’arbre de développement V2, le lecteur reconnaît aussi les DOC Word 97–2003. Leur restitution dépend du profil binaire et des diagnostics affichés. |
 | **Polices du document** | Familles Linux réellement chargées, thèmes latins, héritage et substitutions tracées ; fontes TTF incorporées dans un périmètre vérifié. Détails dans [la matrice typographique](docs/polices-et-typographie.md). |
 | **Interface Avalonia** | Cinq choix intégrés et thèmes communautaires, vingt langues, sommaire et signets dans le flux simplifié, recherche, diagnostics regroupés avec rapport détaillé. Pages/miniatures et zoom pour le profil composé. Aucun menu classique. |
 | **Version / À propos** | Version sémantique, heure UTC et locale, commit réel et état local détectables au build, cible et runtime ; informations embarquées et copiables sans Git à l’exécution. Conversions et licence MIT visibles. Texte de la licence, détails techniques et notices tierces accessibles dans des sections repliées. |
@@ -80,7 +80,7 @@ Restent à qualifier ou implémenter : navigation précise à l’intérieur des
 
 Le dossier local **`exemples/` est entièrement exclu de Git**, sous-dossiers compris. Il peut recevoir vos documents de travail. Le lecteur ouvre les DOCX en lecture seule ; la modification du texte nécessite un éditeur externe.
 
-La [matrice de couverture](docs/architecture-et-couverture.md) distingue lecture, inventaire, représentation, refus et éléments non testés. Le [contrat UX](docs/ux.md) sépare les contrôles disponibles de leur recette physique.
+La [matrice de couverture](docs/architecture-et-couverture.md) distingue lecture, inventaire, représentation, refus et éléments non testés.
 
 ## Ouvrir depuis le bureau Linux
 
@@ -131,23 +131,9 @@ mkdir -p /tmp/lecteur-word-inspection
 
 Le dossier final doit être neuf. Le code de sortie **2** signifie « inventaire achevé, qualification sémantique partielle » ; il n'autorise pas un import dans OpusNova et ne signifie pas « document valide ». Les [codes, budgets et données d'échange](docs/contrat-opusnova-v1.md) sont documentés.
 
-## Qualification ciblée
+## Qualification locale
 
-Les cas reproductibles utilisent des fixtures synthétiques. Les cas réels nécessitent explicitement le chemin d’une copie consentie dans `LECTEUR_WORD_QA_INPUT`. DOCX générés, documents personnels, rapports, captures et résultats restent locaux et exclus de Git.
-
-```sh
-.local/dotnet/dotnet build tests/DocxCore.Targeted/DocxCore.Targeted.csproj --no-restore -c Release -m:1
-python3 tools/check-target.py --case unicode
-
-.local/dotnet/dotnet build tests/Viewer.Targeted/Viewer.Targeted.csproj --no-restore -c Release -m:1
-python3 tools/check-target.py --component viewer --case gui
-python3 tools/check-target.py --component viewer --case gui-search-unicode
-python3 tools/check-target.py --component viewer --case reading-model
-python3 tools/check-target.py --component viewer --case about-metadata
-python3 tools/check-target.py --component viewer --case about-gui
-```
-
-Chaque commande sélectionne un cas explicite. **Aucune suite complète sans autorisation distincte.** Les outils de recette Office/PDF/EPUB éventuels sont séparés du runtime ; LibreOffice ne sert qu'à réouvrir des exports synthétiques dans un profil QA temporaire.
+Les sources des tests, les témoins et les outils de recette sont conservés dans les répertoires locaux ignorés. La solution publique contient les projets nécessaires à la compilation du produit.
 
 ## Architecture et documentation
 
@@ -157,13 +143,11 @@ Chaque commande sélectionne un cas explicite. **Aucune suite complète sans aut
 | `src/DocxCore.Cli` | Helper local hors processus pour l'inspection. |
 | `src/DocxFlow` | Projection limitée, composition expérimentale et exporteurs. |
 | `src/LecteurWord` | Visionneuse Avalonia en lecture seule. |
-| `tests` | Cas ciblés synthétiques et sonde de contrat Rust. |
 
 - [Architecture et couverture](docs/architecture-et-couverture.md)
 - [Récupération, support GitHub et extensions](docs/plateforme.md)
 - [Contrat OpusNova v1](docs/contrat-opusnova-v1.md) et [schéma JSON](docs/manifest-v1.schema.json)
 - [Sécurité et limites](docs/securite.md)
-- [UX et qualification](docs/ux.md)
 - [Dépendances et licences](docs/dependances.md)
 - [Stratégie DOCX indépendante et retrait du moteur externe](docs/strategie-rendu-docx-independant.md)
 - [Provenance des fichiers de test et de la maquette](docs/provenance.md)

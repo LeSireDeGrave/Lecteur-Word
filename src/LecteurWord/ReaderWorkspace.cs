@@ -69,7 +69,11 @@ public sealed partial class ReaderWindow
 
         var center=new Grid{RowDefinitions=new("Auto,*")};
         warning.HorizontalAlignment=HorizontalAlignment.Center;warning.TextAlignment=TextAlignment.Center;
-        center.Children.Add(warning);
+        center.Children.Add(new WrapPanel
+        {
+            HorizontalAlignment=HorizontalAlignment.Center,
+            Children={warning,docPageDiagnostics}
+        });
         var pageSurface=new Grid{RowDefinitions=new("Auto,*")};
         pageSurface.Children.Add(BuildRulerBar());
         viewport.Content=pageDeck;Grid.SetRow(viewport,1);pageSurface.Children.Add(viewport);
@@ -79,6 +83,7 @@ public sealed partial class ReaderWindow
         unavailablePanel.Children.Add(openDiagnostics);
         unavailablePanel.Children.Add(openReading);
         Grid.SetRow(unavailablePanel,1);center.Children.Add(unavailablePanel);
+        center.Children.Add(BuildWordHome());
         stage.Child=center;Grid.SetColumn(stage,2);body.Children.Add(stage);
         Grid.SetColumn(elementSplitter,3);body.Children.Add(elementSplitter);
         Grid.SetColumn(documentPanel,4);body.Children.Add(documentPanel);InitializeElements();
@@ -205,7 +210,7 @@ public sealed partial class ReaderWindow
     {
         footerDocument.IsVisible=fileName.Length>0;
         footerDocument.Text=fileName;ToolTip.SetTip(footerDocument,fileName);
-        documentKind.Text=T("DOCX · Lecture seule","DOCX · Read only");
+        documentKind.Text=WordFooterText();
         countsLabel.IsVisible=readable?.Available==true&&documentIndex is not null;
         if(countsLabel.IsVisible)
         {

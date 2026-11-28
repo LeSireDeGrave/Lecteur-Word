@@ -34,11 +34,11 @@ La version du paquet et les bornes de compatibilité utilisent `majeur.mineur.co
 
 | Modèle `init` | Fonction | Déclaration de permission | Exemple |
 | --- | --- | --- | --- |
-| `theme` | `appearance.theme` | `[]` | [Forêt](../demo-theme/) |
-| `language` | `appearance.translation` | `[]` | [Français canadien](../demo-language/) |
-| `statistics` | `reading.metrics` | `["document.metrics.read"]` | [Statistiques de lecture](../demo-reading/) |
-| `navigation` | `reading.navigation` | `["document.navigation"]` | [Navigation de lecture](../demo-navigation/) |
-| `accessibility` | `reading.accessibility` | `[]` | [Lecture agrandie](../demo-accessibility/) |
+| `theme` | `appearance.theme` | `[]` | Forêt |
+| `language` | `appearance.translation` | `[]` | Français canadien |
+| `statistics` | `reading.metrics` | `["document.metrics.read"]` | Statistiques de lecture |
+| `navigation` | `reading.navigation` | `["document.navigation"]` | Navigation de lecture |
+| `accessibility` | `reading.accessibility` | `[]` | Lecture agrandie |
 
 Les cinq formats de contribution sont déclaratifs. Les palettes, traductions et réglages sont appliqués par le lecteur. Le kit empaqueté fournit les textes de départ bilingues dans `messages-v1.json`. Le processus de statistiques reçoit des compteurs avec un délai borné. Sur Linux x86-64, seccomp interdit ses ouvertures de fichiers et de sockets avant qu’il lise la demande. Les actions de navigation passent par les commandes et l’index du lecteur. Le paquet ne charge ni code natif ni script. Les contributions n’obtiennent ni le nom ni le texte du DOCX. Une version en erreur peut être mise en quarantaine et réactivée explicitement dans le gestionnaire. [API et isolation](../../docs/plateforme.md)
 

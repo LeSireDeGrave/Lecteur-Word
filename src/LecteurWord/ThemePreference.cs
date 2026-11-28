@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Platform;
 using Avalonia.Styling;
+using LecteurWord.Platform;
 
 namespace LecteurWord;
 
@@ -10,13 +11,8 @@ internal enum ReaderTheme { System, Chocolate, MicrosoftBlue, Night, Light }
 internal sealed class ThemePreference(string path)
 {
     internal string DirectoryPath=>Path.GetDirectoryName(path)!;
-    internal static ThemePreference ForCurrentUser()
-    {
-        string? xdg=Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-        string config=xdg is not null&&Path.IsPathFullyQualified(xdg)?xdg:
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".config");
-        return new(Path.Combine(config,"lecteur-word","settings.json"));
-    }
+    internal static ThemePreference ForCurrentUser() =>
+        new(Path.Combine(PlatformPaths.ForCurrentUser().Config,"settings.json"));
 
     internal ReaderTheme Load()
     {

@@ -47,15 +47,7 @@ Un `.lwext` est un ZIP de 128 Kio maximum comprenant exactement `manifest.json` 
 | `payloadSha256` | SHA-256 des octets exacts de `payload.json`, sur 64 chiffres hexadécimaux. |
 | `dependencies` | Tableau facultatif de huit prérequis au maximum. Chaque entrée contient `id`, `minimum` et `maximumExclusive`. |
 
-Pour empaqueter les exemples, exécuter à la racine du dépôt.
-
-```sh
-mkdir -p .local/extensions
-zip -j .local/extensions/demo-theme.lwext extensions/demo-theme/{manifest,payload}.json
-zip -j .local/extensions/demo-reading.lwext extensions/demo-reading/{manifest,payload}.json
-zip -j .local/extensions/demo-navigation.lwext extensions/demo-navigation/{manifest,payload}.json
-zip -j .local/extensions/demo-accessibility.lwext extensions/demo-accessibility/{manifest,payload}.json
-```
+Les exemples sont maintenus dans le dépôt communautaire. Le SDK documente les commandes de création et de contrôle des paquets.
 
 Le bouton puzzle ouvre le gestionnaire. Saisir ou coller le chemin absolu d’un paquet, utiliser **Parcourir…** ou déposer un unique fichier `.lwext` dans la fenêtre. Les trois actions ouvrent la même fiche de confirmation. L’entrée du chemin fonctionne également sous KDE virtuel lorsque le portail de fichiers ne rend pas la sélection. Chaque installation ou mise à jour valide la compatibilité et l’intégrité avant le remplacement atomique de la fiche privée sous `$XDG_DATA_HOME/lecteur-word/extensions/`. Une version nouvelle démarre désactivée. Les réglages sont repris lors d’une mise à jour si les fonctionnalités et permissions sont identiques. Activer les prérequis avant les extensions qui en dépendent. Si l’un devient incompatible, est désactivé, désinstallé ou mis en quarantaine, ses dépendants cessent de s’appliquer. Les cycles sont refusés à l’activation.
 
@@ -135,5 +127,3 @@ Le lecteur vérifie l’index à la demande dans le gestionnaire. Il affiche la 
 Le processus de lecture est un mode du même exécutable. Il suit donc la version lancée par le raccourci Linux et ne demande pas de composant runtime supplémentaire. Les préférences, l’état de session et les extensions se trouvent dans les répertoires XDG de l’utilisateur, indépendamment du répertoire de la version exécutée. Au démarrage le lecteur revalide les versions installées avant application. Une fiche devenue incompatible reste consultable et désinstallable depuis le gestionnaire.
 
 ## Rejeu ciblé
-
-La recette de développement locale utilise des entrées synthétiques et un transport HTTP de test. La recette graphique sous KDE utilise une fenêtre Avalonia X11. Le cas ciblé `platform-kde` attend les paquets `demo-theme.lwext`, `demo-reading.lwext` et `demo-navigation.lwext` sous `LECTEUR_WORD_PLATFORM_QA`, ainsi que XTEST (`libXtst.so.6`), `xdotool` et `import`. Il vérifie la recherche et la sélection de langue au clavier puis le passage entre zones avec F6 et Maj+F6. Sous XWayland, utiliser une session de recette dédiée capable d’accepter ces entrées. Les captures restent dans le répertoire de recette local.

@@ -186,7 +186,7 @@ internal sealed partial class TypographySession
         TextControl Control(ContextSlice slice)
         {
             var token=slice.Token;
-            var control=new TextControl(token.Source,slice.Start,token.Control!){Style=token.Style};
+            var control=new TextControl(token.Source,slice.Start,token.Control!){Style=token.Style,Advance=token.Advance};
             if(token.Control=="NoBreakHyphen"&&leftToRight)
             {
                 var hyphen=ShapeLineDecoration(paragraph.Id,"\u2011",token.Style??mark,token.Source,0,Check,CountGlyphs);

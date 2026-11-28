@@ -149,7 +149,15 @@ public static partial class LayoutReader
             }
             var blip=blips[0];string? id=blip.Attributes.GetValueOrDefault("{"+R+"}embed");
             if(blip.Attributes.ContainsKey("{"+R+"}link")){Issue("LAYOUT_LINKED_IMAGE_REFUSED",blip,"Image liée externe non chargée.");return null;}
-            var image=ReadImageResource(drawing,blip,id,PageComposer.Points(width),PageComposer.Points(height),before);
+            InlineImage? image;
+            if(input.Manifest.Format=="legacyDoc"&&id is null&&
+                all.Any(n=>n.Name=="{"+WP+"}docPr"&&Value(n,"name")=="LecteurWord.DocumentedDrawingBox")&&
+                !issues.Skip(before).Any(i=>i.BlocksRendering))
+            {
+                Issue("PAGE_DOC_IMAGE_RESERVED",drawing,"Emplacement et dimensions d’origine conservés. Aperçu absent ou hors profil.",false);
+                image=new(drawing.Id,drawing.Source,PageComposer.Points(width),PageComposer.Points(height),0,0,""){GeometryOnly=true};
+            }
+            else image=ReadImageResource(drawing,blip,id,PageComposer.Points(width),PageComposer.Points(height),before);
             return image is null?null:image with
             {Decorative=decorative,Crop=crop,Effects=effects,FlipX=flipX,FlipY=flipY};
 
@@ -225,9 +233,16 @@ public static partial class LayoutReader
                     Issue("PAGE_METAFILE_BUDGET",reference,"Budget de métafichiers vectoriels dépassé.");
                     return null;
                 }
-                try {vector=MetafileReader.Read(bytes,media.ContentType,token);}
+                try {vector=MetafileReader.Read(bytes,media.ContentType,token,
+                    input.Manifest.Format=="legacyDoc");}
                 catch(InvalidDataException error)
                 {
+                    if(input.Manifest.Format=="legacyDoc")
+                    {
+                        Issue("PAGE_DOC_IMAGE_RESERVED",drawing,
+                            "Emplacement et dimensions d’origine conservés. Aperçu non restitué : "+error.Message,false);
+                        return new(media.Id,drawing.Source,width,height,0,0,media.Sha256){GeometryOnly=true};
+                    }
                     Issue("PAGE_METAFILE_PROFILE_UNQUALIFIED",reference,error.Message);
                     return null;
                 }

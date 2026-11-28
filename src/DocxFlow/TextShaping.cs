@@ -525,8 +525,14 @@ internal sealed partial class TypographySession
         return builder.Build();
     }
 
-    internal void Paint(SKCanvas canvas,TextFragment fragment,float x,float baseline,SKColor automaticColor,bool shadowOnly=false,SKColor? background=null,Func<SKColor,SKColor,SKColor>? ink=null)
+    internal void Paint(SKCanvas canvas,TextFragment fragment,float x,float baseline,SKColor automaticColor,bool shadowOnly=false,
+        SKColor? background=null,Func<SKColor,SKColor,SKColor>? ink=null,bool outlineText=false)
     {
+        if(outlineText)
+        {
+            PaintOutlines();
+            return;
+        }
         using var blob=TextBlob(fragment);
         if(blob is null)return;
         if(shadowOnly)
@@ -544,6 +550,30 @@ internal sealed partial class TypographySession
         };
         if(ink is not null)paint.Color=ink(paint.Color,fragment.Style.Background is {} fill ? SKColor.Parse(fill) : background??SKColors.White);
         canvas.DrawText(blob,x,baseline,paint);
+
+        void PaintOutlines()
+        {
+            if(fragment.Measure is not {} measured||measured.Glyphs.IsEmpty)return;
+            if(shadowOnly||fragment.Face is not {} identity||!PermitsPdfEmbedding(identity))
+                throw new InvalidDataException("EXPORT_VECTOR_GLYPH_UNAVAILABLE");
+            using var font=new SKFont(faces[(identity.Sha256,identity.FaceIndex)].SkiaFace,fragment.PointSize)
+                {Hinting=SKFontHinting.None,Subpixel=true,LinearMetrics=true,ScaleX=fragment.Style.HorizontalScale/100f};
+            using var glyphPaint=new SKPaint{IsAntialias=true,
+                Color=fragment.Style.Color=="auto"?automaticColor:SKColor.Parse(fragment.Style.Color)};
+            foreach(var glyph in measured.Glyphs)
+            {
+                using var path=font.GetGlyphPath(glyph.Id);
+                if(path is null||path.IsEmpty)
+                {
+                    if(glyph.Ink is {Left:var left,Right:var right,Top:var top,Bottom:var bottom}&&right>left&&bottom>top)
+                        throw new InvalidDataException("EXPORT_VECTOR_GLYPH_UNAVAILABLE");
+                    continue;
+                }
+                if(path.PointCount>256)throw new InvalidDataException("EXPORT_VECTOR_GLYPH_UNAVAILABLE");
+                path.Offset(x+(float)glyph.X/EmuPerPoint,baseline+(float)glyph.Y/EmuPerPoint);
+                canvas.DrawPath(path,glyphPaint);
+            }
+        }
     }
 
     internal (long Top,long Bottom)? UnderlineInk(TextFragment fragment,bool useRaisedBaseline=false)

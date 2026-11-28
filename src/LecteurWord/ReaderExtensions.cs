@@ -345,16 +345,19 @@ public sealed partial class ReaderWindow
             var manifest = item.Manifest;
             AddExtensionDetails(details,manifest);
             bool compatible = ExtensionPackage.IsCompatible(manifest,manager.ReaderVersion);
+            bool supported = ExtensionManagerService.SupportsExecution(manifest);
             bool dependenciesMet = manager.DependenciesAvailable(item, listing.Items);
             details.Children.Add(DialogText(item.Quarantined ? T("Désactivée après un incident.","Disabled after an incident.")
-                : item.Enabled && compatible && dependenciesMet ? T("Activée","Enabled") : T("Désactivée","Disabled")));
+                : item.Enabled && compatible && supported && dependenciesMet ? T("Activée","Enabled") : T("Désactivée","Disabled")));
             if (!compatible) details.Children.Add(DialogText(T("Cette version est incompatible.","This version is incompatible.")));
+            if (!supported) details.Children.Add(DialogText(T("Le confinement requis par cette extension est indisponible sur ce système.",
+                "The isolation required by this extension is unavailable on this system.")));
             if (!dependenciesMet) details.Children.Add(DialogText(T("Dépendances absentes, incompatibles ou désactivées.",
                 "Dependencies are missing, incompatible, or disabled.")));
             if (item.DownloadSource is not null)
                 details.Children.Add(DialogText(T("Origine du téléchargement : ","Download source: ") + item.DownloadSource));
             var actions = DialogActions(details);
-            bool canEnable = compatible && dependenciesMet && !extensionsSuspended;
+            bool canEnable = compatible && supported && dependenciesMet && !extensionsSuspended;
             if (item.Enabled || canEnable)
                 AsyncButton(actions,item.Enabled ? T("Désactiver","Disable") : T("Activer","Enable"),async () =>
                 {
@@ -367,7 +370,7 @@ public sealed partial class ReaderWindow
                     }
                     finally { Refresh(manifest.Id); }
                 },feedback,name:item.Enabled ? "DisableExtension" : "EnableExtension");
-            if (compatible && (item.Package.Theme is not null || item.Package.Reading is not null))
+            if (compatible && supported && (item.Package.Theme is not null || item.Package.Reading is not null))
                 AsyncButton(actions,T("Configurer","Configure"),async () =>
                 {
                     if (await EditExtensionSettingsAsync(dialog,item) is {} settings)

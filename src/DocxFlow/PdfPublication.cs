@@ -19,10 +19,15 @@ internal static class PdfPublication
     {
         if(source.Pagination is not {Rendering.Pagination:PageCoverage.Complete,Composition.Available:true})
             return Publications.Blocked("EXPORT_PDF_PAGES","La composition paginée complète est nécessaire pour publier le PDF.");
+        if(source.Pagination.Composition.Issues.Any(i=>i.Code=="PAGE_DOC_IMAGE_RESERVED")||
+            source.Inspection.Manifest.Format=="legacyDoc"&&source.Pages.Any(p=>p.HasDrawingReservations))
+            return Publications.Blocked("EXPORT_PDF_OBJECT_RESERVED","Un dessin est mesuré mais son aperçu n’est pas restitué.");
         if(Publications.Range(source,request) is not {} range)
             return Publications.Blocked("EXPORT_PDF_RANGE","La plage de feuilles saisie est invalide.");
         var features=ImmutableArray.CreateBuilder<PublicationFeature>();
         var issues=ImmutableArray.CreateBuilder<FlowIssue>();
+        foreach(var preview in source.Pagination.Composition.Issues.Where(i=>i.Code=="PAGE_DOC_EMBED_PREVIEW"))
+            issues.Add(preview with {Code="EXPORT_DOC_EMBED_PREVIEW",BlocksExport=false});
         features.Add(new("pages",PublicationRetention.Native,null,"Dimensions et géométrie de la composition affichée."));
         var faces=new HashSet<(string,int)>();
         var shown=new HashSet<string>(StringComparer.Ordinal);
@@ -31,6 +36,9 @@ internal static class PdfPublication
             token.ThrowIfCancellationRequested();
             if(page.NativePainter is null||page.DisplayLines.Any(l=>l.Fragments.Count>0))
                 return Publications.Blocked("EXPORT_PDF_PAINT_SOURCE","Une feuille utilise une composition sans provenance typographique native.");
+            foreach(var line in page.DisplayLines.Where(line=>line.ClippedByExactRow).DistinctBy(line=>line.CellId))
+                issues.Add(new("EXPORT_PDF_EXACT_ROW_CLIP",line.Source,
+                    "Une ligne de tableau DOC tronque du texte. Le PDF ne conserverait pas le contenu complet.",false));
             foreach(var fragment in Fragments(page))
             {
                 token.ThrowIfCancellationRequested();

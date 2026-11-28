@@ -9,8 +9,6 @@ La composition évolue dans **DocxFlow**, à partir de l’inspection **DocxCore
 | [Typographie et dépendances](03-typographie.md) | Choix des faces, shaping, métriques, licences et choix du périmètre |
 | [Composition](04-composition.md) | Contraintes, transitions, convergence, limites et cas de dégradation |
 | [Contrats des pages et états](05-contrats.md) | Interfaces, immutabilité, générations, texte, géométrie et règles d’admission |
-| [Qualification et performance](06-qualification.md) | Appariement Word, mesures, budgets, sécurité, annulation et stabilité |
-| [Travaux, risques et arbitrages](07-travaux.md) | Dépendances entre lots, critères de sortie et premières décisions |
 
 ```mermaid
 flowchart LR

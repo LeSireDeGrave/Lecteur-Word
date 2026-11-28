@@ -3,7 +3,7 @@ using LecteurWord.DocxCore;
 
 namespace LecteurWord.Flow;
 
-public enum ExportFormat { Pdf, Odt, Epub3, Nova }
+public enum ExportFormat { Pdf, Odt, Epub3, Nova, Markdown }
 public sealed record ExportPreflight(bool Allowed,string Profile,IReadOnlyList<FlowIssue> Issues);
 
 public static class DocumentExports

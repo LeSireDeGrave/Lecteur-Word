@@ -21,6 +21,7 @@ internal static class Icons
         ["formatOdt"]="M5 2 H15 L20 7 V22 H5 Z M15 2 V7 H20 M8 11 H17 M8 15 H17 M8 19 H14",
         ["formatEpub"]="M12 6 C8 3 4 3 2 4 V19 C6 18 9 19 12 21 C15 19 18 18 22 19 V4 C20 3 16 3 12 6 Z M12 6 V21",
         ["formatNova"]="M5 2 H17 A3 3 0 0 1 20 5 V21 H5 A2 2 0 0 1 3 19 V4 A2 2 0 0 1 5 2 Z M3 18 H20 M8 14 V7 L15 14 V7",
+        ["formatMarkdown"]="M2 5 H22 V19 H2 Z M5 15 V9 L8 12 L11 9 V15 M17 9 V15 M14 12 L17 15 L20 12",
         ["moon"]="M21 15 A9 9 0 1 1 9 3 A8 8 0 0 0 21 15 Z",
         ["daylight"]="M2 3 L22 3 L22 21 L2 21 Z M2 8 L22 8 M16 12 L19 12 M16 16 L19 16",
         ["sun"]="M16 12 A4 4 0 1 1 8 12 A4 4 0 1 1 16 12 M12 0 L12 4 M12 20 L12 24 M0 12 L4 12 M20 12 L24 12 M3 3 L6 6 M18 18 L21 21 M3 21 L6 18 M18 6 L21 3",
@@ -31,6 +32,13 @@ internal static class Icons
         ["info"]="M22 12 A10 10 0 1 1 2 12 A10 10 0 1 1 22 12 M12 7 L12 9 M12 11 L12 18",
         ["cancel"]="M4 4 L20 20 M4 20 L20 4",
         ["copy"]="M8 7 L21 7 L21 22 L8 22 Z M4 17 L2 17 L2 2 L16 2 L16 4",
+        ["copyAll"]="M3 4 H21 V20 H3 Z M7 8 H17 M7 12 H17 M7 16 H17",
+        ["copyPassage"]="M6 3 H18 V21 H6 Z M9 8 H15 M9 12 H15 M9 16 H13 M3 8 V16 M21 8 V16",
+        ["copyMultiple"]="M3 3 H12 V10 H3 Z M3 14 H12 V21 H3 Z M18 8 V16 M14 12 H22",
+        ["copyRange"]="M4 3 H14 V16 H4 Z M10 19 V21 H20 V8 H17 M7 7 H11 M7 11 H11",
+        ["copyPlain"]="M5 6 H19 M12 6 V19 M8 19 H16",
+        ["copyFormatted"]="M5 18 L10 5 L15 18 M7 13 H13 M16 7 H21 M17 12 H21 M17 17 H21",
+        ["copyClear"]="M4 14 L13 5 A2 2 0 0 1 16 5 L21 10 A2 2 0 0 1 21 13 L14 20 H9 Z M9 9 L17 17 M14 20 H22",
         ["readingColor"]="M5 16 L10 4 H14 L19 16 M7 12 H17",
         ["ruler"]="M2 7 L22 7 L22 17 L2 17 Z M6 7 L6 12 M10 7 L10 10 M14 7 L14 12 M18 7 L18 10",
         ["marks"]="M11 3 L21 3 M14 3 L14 21 M18 3 L18 21 M12 3 L10 3 A5 5 0 0 0 10 13 L14 13",
@@ -49,6 +57,7 @@ internal static class Icons
         ExportFormat.Odt => "formatOdt",
         ExportFormat.Epub3 => "formatEpub",
         ExportFormat.Nova => "formatNova",
+        ExportFormat.Markdown => "formatMarkdown",
         _ => throw new ArgumentOutOfRangeException(nameof(format))
     };
 

@@ -17,6 +17,7 @@ internal static partial class SemanticReader
             internal bool InResult => Simple || Separator is not null;
             internal string? Separator { get; set; }
             internal bool Malformed { get; set; }
+            internal bool HasPayload { get; set; }
             internal List<string> Instruction { get; } = [];
             internal List<string> Result { get; } = [];
         }
@@ -35,6 +36,7 @@ internal static partial class SemanticReader
                 void Begin(InventoryNode node, bool simple)
                 {
                     if (frames.Count >= 32) throw new SemanticLimitException();
+                    if(frames.Count>0)frames[^1].HasPayload=true;
                     frames.Add(new(node, frames.Count == 0 ? null : frames[^1].Start.Id, simple) { Malformed = node.Revision != "unchanged" });
                 }
 
@@ -59,9 +61,23 @@ internal static partial class SemanticReader
                         if (bookmarkId is null) Issue("SEMANTIC_FIELD_TARGET", frame.Start, "Cible de référence croisée non établie.");
                     }
                     bool verified = !frame.Malformed && (frame.Simple || end is not null) && command.Length > 0;
-                    if (!verified) Issue("SEMANTIC_FIELD_STRUCTURE", frame.Start, "Champ irrégulier ou incomplet. Sources et résultat enregistré conservés.");
+                    bool empty=!frame.Simple&&!frame.Malformed&&!frame.HasPayload&&
+                        frame.Instruction.Count>0&&code.Length<1024&&prefix.IsEmpty&&
+                        end is not null&&frame.Separator is {} separator&&
+                        ParagraphOfMarker(frame.Start.Id) is {} paragraph&&ParagraphOfMarker(separator)==paragraph&&
+                        ParagraphOfMarker(end)==paragraph;
+                    if (!verified&&!empty) Issue("SEMANTIC_FIELD_STRUCTURE", frame.Start, "Champ irrégulier ou incomplet. Sources et résultat enregistré conservés.");
                     fields.Add(new(frame.Start.Id, story.RootId, frame.Parent, command, attr, [..frame.Instruction], [..frame.Result],
-                        frame.Separator, end, verified, On(frame.Start, "fldLock"), On(frame.Start, "dirty"), bookmarkId));
+                        frame.Separator, end, verified, On(frame.Start, "fldLock"), On(frame.Start, "dirty"), bookmarkId)
+                        {EmptySlot=empty});
+                }
+
+                string? ParagraphOfMarker(string id)
+                {
+                    if(index.Parent(index.Nodes[id]) is not {} run||!Word(run,"r"))return null;
+                    var parent=index.Parent(run);
+                    if(parent is not null&&Word(parent,"hyperlink"))parent=index.Parent(parent);
+                    return parent is not null&&Word(parent,"p")?parent.Id:null;
                 }
 
                 void Scan(InventoryNode node)
@@ -86,10 +102,18 @@ internal static partial class SemanticReader
                         else if (type == "end")
                         {
                             frames[^1].Malformed |= node.Revision != "unchanged";
+                            frames[^1].HasPayload|=MarkerPayload(node);
                             Finish(node.Id);
+                            return;
                         }
-                        else if (type == "separate" && frames[^1].Separator is null) frames[^1].Separator = node.Id;
+                        else if (type == "separate" && frames[^1].Separator is null)
+                        {
+                            frames[^1].Separator = node.Id;
+                            frames[^1].HasPayload|=node.Revision!="unchanged";
+                        }
                         else frames[^1].Malformed = true;
+                        if(frames.Count>0&&MarkerPayload(node))
+                            frames[^1].HasPayload=true;
                         return;
                     }
                     if (frames.Count > 0)
@@ -102,6 +126,7 @@ internal static partial class SemanticReader
                             or SemanticKind.SoftHyphen or SemanticKind.NoBreakHyphen or SemanticKind.Symbol
                             or SemanticKind.Drawing or SemanticKind.NoteCall or SemanticKind.NoteMark or SemanticKind.NoteSeparatorRule or SemanticKind.NoteContinuationRule)
                         {
+                            inner.HasPayload=true;
                             for (int i = frames.Count - 1; i >= 0 && frames[i].InResult; i--)
                             {
                                 Check();
@@ -112,6 +137,9 @@ internal static partial class SemanticReader
                     if (element.Kind != SemanticKind.Drawing)
                         foreach (var child in index.Children(node)) Scan(child);
                 }
+
+                bool MarkerPayload(InventoryNode node)=>index.RawChildren(node).Any(c=>
+                    c.Kind!="textValue"||!string.IsNullOrWhiteSpace(c.Text));
             }
             return [..fields.OrderBy(f => elements[f.Id].Order)];
         }

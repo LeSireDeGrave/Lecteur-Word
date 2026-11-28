@@ -436,11 +436,15 @@ internal static class NovaPublication
                     if(value.Contains('\n'))lineStart=offset-value[(value.LastIndexOf('\n')+1)..].EnumerateRunes().Count();
                     if(inline.Style is {} format&&begin<offset)
                     {
+                        if(format is {Highlight:not null,Shading:not null})
+                            book.Reserve("EXPORT_NOVA_HIGHLIGHT_SHADING",inline.Source,
+                                "Le surlignage visible est conservé. La trame qu’il recouvre reste dans le DOCX.");
                         string? language=format.Language switch{"fr" or "fr-FR"=>"fr","en-US"=>"en-us","en-GB"=>"en-gb","und"=>"und",_=>null};
                         if(language is null)
                             book.Issue("EXPORT_NOVA_LANGUAGE",inline.Source,"Le texte est conservé. La langue de correction du passage dépasse le profil NOVA.",false);
                         var attributes=new Characters(format.Bold,format.Italic,format.Underline=="single",
-                            StructuredPublication.Family(inline),(int)MathF.Round(format.Size*10),Rgb(format.Background),Rgb(format.Color),language);
+                            StructuredPublication.Family(inline),(int)MathF.Round(format.Size*10),Rgb(format.Background),
+                            Foreground(format),language);
                         if(spans.Count>0&&spans[^1].end==begin&&Same(spans[^1].attributes,attributes))
                             spans[^1]=spans[^1] with{end=offset};
                         else spans.Add(new(begin,offset,attributes));
@@ -588,8 +592,26 @@ internal static class NovaPublication
 
         readonly Dictionary<string,(object? List,object? Format)> listPlans=new(StringComparer.Ordinal);
 
-        string? ListText(LayoutParagraph paragraph)=>
-            ListOf(paragraph).List is null&&paragraph.List is {Text.Length:>0} label?label.Text+(label.Suffix=="nothing"?"":" "):null;
+        string? ListText(LayoutParagraph paragraph)
+        {
+            if(ListOf(paragraph).List is not null||paragraph.List is not {Text.Length:>0} label)
+                return null;
+            return PortableListLabel(paragraph,label) is {} text?text+(label.Suffix=="nothing"?"":" "):null;
+        }
+
+        string? PortableListLabel(LayoutParagraph paragraph,ListLabel label)
+        {
+            if(!label.Text.EnumerateRunes().Any(r=>LegacySymbols.Private(r.Value)))
+                return label.Text;
+            // Require the same face and code the Word composition actually resolved.
+            // A private scalar has no portable meaning without that evidence.
+            if(LegacySymbols.SingleScalar(label.Text,out int code)&&
+                book.Snapshot.ListMarkers.TryGetValue(paragraph.Id,out var marker)&&
+                marker.Decoration?.Fragment.LegacySymbol is {} symbol&&symbol.Code==code&&
+                LegacySymbols.Mapping(symbol.Family,code) is {} mapping)
+                return new Rune(mapping.Code).ToString();
+            return null;
+        }
 
         (object? List,object? Format) ListOf(LayoutParagraph paragraph)
         {
@@ -610,6 +632,19 @@ internal static class NovaPublication
             }
             string? Val(string name)=>model.ChildId(level,name) is {} child?model.Attribute(child,"val"):null;
             string format=Val("numFmt")??"decimal",pattern=Val("lvlText")??"";
+            string? portableLabel=PortableListLabel(paragraph,label);
+            if(portableLabel is null)
+            {
+                book.Issue("EXPORT_NOVA_LIST_GLYPH_UNRESOLVED",model.Source(level),
+                    "Le marqueur de liste dépend d’une police symbolique sans correspondance Unicode vérifiée.");
+                return (null,null);
+            }
+            if(format=="bullet"&&pattern!=portableLabel)
+            {
+                book.Feature("nova-list-symbol",PublicationRetention.Structured,model.Source(level).Location,
+                    "La puce symbolique devient son équivalent Unicode documenté.");
+                pattern=portableLabel;
+            }
             string? kind=format switch
             {
                 "bullet"=>"bullet","decimal"=>"decimal","lowerLetter"=>"lower_alpha","upperLetter"=>"upper_alpha",
@@ -983,6 +1018,10 @@ internal static class NovaPublication
     static bool Same(Characters a,Characters b)=>a.bold==b.bold&&a.italic==b.italic&&a.underline==b.underline&&a.family==b.family&&
         a.size==b.size&&a.language==b.language&&(a.highlight??[]).SequenceEqual(b.highlight??[])&&
         (a.foreground??[]).SequenceEqual(b.foreground??[]);
+    // The Word cascade retains "auto" for both the undeclared default and an
+    // explicit automatic declaration. A resolved theme colour is already RGB.
+    static int[]? Foreground(TextStyle style)=>style.Color=="auto"?null:Rgb(style.Color);
+
     static int[]? Rgb(string? color)=>color is not null&&uint.TryParse(color.TrimStart('#'),NumberStyles.AllowHexSpecifier,
         CultureInfo.InvariantCulture,out uint rgb)&&rgb<=0xffffff?[(int)(rgb>>16),(int)(rgb>>8)&255,(int)rgb&255]:null;
 }

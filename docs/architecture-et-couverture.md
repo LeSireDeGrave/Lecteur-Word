@@ -52,18 +52,3 @@ Le compositeur conserve l’ancien profil simple pour les exporteurs et ajoute [
 Les deux fixtures positives de tableaux imbriqués/fusions et d’images intégrées/ancrées passent en plus la validation des schémas du SDK (`OpenXmlValidator`). Ce résultat renforce les fixtures ; il ne qualifie ni leur rendu Word ni un validateur OOXML général dans le runtime.
 
 Les exports refusent les tableaux, notes, liens, images, révisions, styles, métadonnées et parties auxiliaires non mappés. Leur profil accepté reste étroit : paragraphes/runs/texte et contrôles textuels admissibles sans autre contenu essentiel. Le PDF simple utilise l’ancienne composition, distincte du nouvel aperçu paginé, avec police embarquée ; la différence est annoncée avant export. Il n’est ni PDF/A ni PDF/UA. ODT est un paquet ODF 1.3 éditable ; EPUB3 est reflowable.
-
-## Audit OpusNova en lecture seule
-
-Sources consultées en lecture seule dans l’arbre canonique OpusNova, HEAD observé `86935c6f98e066b918d7091d628f1c3aaad07281` (différent du HEAD cité au cadrage). Aucun code n'a été copié ou modifié.
-
-- `src/ui/workspace/publication.rs` : les convertisseurs d'import DOCX/ODT/etc. sont désactivés ; ouvrir `.nova` est une autre commande.
-- `src/publication/docx.rs` et ses modules : export DOCX actif et précontrôles existants. Aucun exporteur existant n'a servi de base à ce lecteur.
-- `src/document.rs` : texte Rope, identités stables, révisions et états de sauvegarde ; offsets en scalaires Unicode.
-- `src/project.rs`, `src/nova.rs`, `src/schema.rs` : codec ZIP/JSON, métadonnées, documents, styles, blocs, ancres, ressources ; version native courante observée **26**. Le commentaire historique de `nova.rs` n'est pas pris comme version actuelle.
-- `notes.rs`, `tables.rs`, `anchors.rs`, `text_styles.rs`, `rich_text.rs` : limites, placements, styles et historique qui imposeront un adaptateur dédié.
-- `docs/OPUS-IO-PREFLIGHT-001.md` : catégories A/B/C/D/E, bilan exhaustif, consentement C, refus E, Undo/Redo et validation de réouverture.
-
-Limites observées utiles au futur adaptateur : archive `.nova` 64 MiB ; texte 32 MiB ; 32 documents ; notes 1 024 / corps total 4 MiB ; tableaux 1 024 lignes, 32 colonnes, 8 192 cellules ; styles 256. Ce sont les limites du code consulté, pas des limites OOXML ni une promesse d'import.
-
-Cet audit décrit le code observé à cette révision ; le futur adaptateur devra revalider le HEAD alors courant. Les états locaux, rapports et comparaisons de dépôt sont conservés hors Git. Aucun code ou historique d’OpusNova/ODG n’est copié dans ce produit.

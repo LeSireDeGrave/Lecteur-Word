@@ -37,6 +37,9 @@ internal sealed class HyphenationPatterns
         var (path,size,digest,left,right)=profile=="fr"
             ?("/usr/share/hyphen/hyph_fr.dic",23631,"476CA60B958400C8B3FBE55764B4900DF87ACF60394EF62362705D9C701DB191",2,2)
             :("/usr/share/texlive/texmf-dist/tex/generic/hyphen/hyphen.tex",27860,"2C18ACDC04C1A066AEB1759905E7CA449F0616C314B5ED6AEBE55B9D4A89B8D4",2,3);
+        if (OperatingSystem.IsWindows())
+            path = Path.Combine(AppContext.BaseDirectory, "hyphenation", profile == "fr" ? "hyph_fr.dic" : "hyphen.tex");
+        else if (!OperatingSystem.IsLinux()) return null;
         byte[] data=new byte[size];
         try
         {

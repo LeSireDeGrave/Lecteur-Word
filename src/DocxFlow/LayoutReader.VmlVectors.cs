@@ -52,7 +52,25 @@ public static partial class LayoutReader
             {VmlVector=new([new(shape.Source,color,vertices)])};
         }
 
-        InlineImage? ReadInlineVmlGroup(InventoryNode picture)
+        FloatingTextFrame? ReadBinaryVectorGroup(InventoryNode picture)
+        {
+            if(Elements(picture).Take(2).ToArray() is not [var group]||group.Name!=VmlName+"group"||
+                !TryStyle(group,out var style)||style.GetValueOrDefault("position")!="absolute"||
+                style.Keys.Any(key=>key is not ("width" or "height" or "position" or "margin-left" or "margin-top" or
+                    "z-index" or "mso-position-horizontal-relative" or "mso-position-vertical-relative"))||
+                !Length(style.GetValueOrDefault("margin-left"),out float x)||!Length(style.GetValueOrDefault("margin-top"),out float y)||
+                !int.TryParse(style.GetValueOrDefault("z-index"),NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out int z)||
+                Axis(style.GetValueOrDefault("mso-position-horizontal-relative"),"column") is not {} horizontal||
+                Axis(style.GetValueOrDefault("mso-position-vertical-relative"),"paragraph") is not {} vertical||
+                ReadInlineVmlGroup(picture,qualifiedAnchor:true) is not {} vector)return null;
+            return new(picture.Id,group.Source,"",x,y,vector.Width,vector.Height,0,0,0,0,false,
+                z<0?unchecked((uint)(z-int.MinValue)):(uint)z)
+            {HorizontalReference=horizontal,VerticalReference=vertical,BehindText=z<0,Vector=vector};
+
+            static string? Axis(string? value,string text)=>value switch{"margin" or "page"=>value,"text"=>text,_=>null};
+        }
+
+        InlineImage? ReadInlineVmlGroup(InventoryNode picture,bool qualifiedAnchor=false)
         {
             string anchor="{"+TextStyleResolver.W14+"}anchorId";
             if(Elements(picture).Take(2).ToArray() is not [var group]||group.Name!=VmlName+"group"||
@@ -60,7 +78,7 @@ public static partial class LayoutReader
                     anchor,Office+"spid",Office+"gfxdata")||
                 !TryStyle(group,out var box)||!Length(box.GetValueOrDefault("width"),out float width)||
                 !Length(box.GetValueOrDefault("height"),out float height)||width<=0||height<=0||
-                box.Any(p=>p.Key is not ("width" or "height")&&p is not
+                !qualifiedAnchor&&box.Any(p=>p.Key is not ("width" or "height")&&p is not
                     ({Key:"mso-position-horizontal-relative",Value:"char"} or {Key:"mso-position-vertical-relative",Value:"line"}))||
                 !Pair(Value(group,"coordsize"),out int gw,out int gh)||gw<=0||gh<=0||
                 !Pair(Value(group,"coordorigin")??"0,0",out int gx,out int gy))return null;
