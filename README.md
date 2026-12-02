@@ -18,7 +18,7 @@ Lecteur Word ouvre les DOC Word 97–2003 et les DOCX en lecture seule sous Linu
 
 La préversion **2.0.0-rc.1** est disponible pour Linux x86-64 en AppImage, DEB, RPM et archives TAR.GZ pour l’interface graphique et le CLI. La pagination dépend du profil du fichier et des polices disponibles. Le précontrôle signale les adaptations et les refus. Les limites incluent les WMF sans cadrage exploitable, certaines formes OfficeArt flottantes et les glyphes historiques non résolus. EPUB et Markdown s’adaptent au support de lecture. La parité exacte entre Windows et Linux reste non qualifiée. Certains libellés peuvent s’afficher dans la langue de référence lorsque la traduction manque.
 
-[Installation Linux](docs/installation-linux.md) · [Guide utilisateur](docs/guide-utilisateur.fr.md) · [CLI](docs/lecteur-word-cli.md) · [Catalogue des extensions](https://github.com/LeSireDeGrave/Lecteur-Word-Extensions) · [Sécurité et confidentialité](SECURITY.md)
+[Installation Linux](docs/installation-linux.md) · [Guide utilisateur](docs/guide-utilisateur.fr.md) · [CLI](docs/lecteur-word-cli.md) · [Catalogue des extensions](https://github.com/LeSireDeGrave/Lecteur-Word-Extensions) · [Sécurité et confidentialité](SECURITY.md) · [Déclaration d’usage de l’IA](AI-DISCLOSURE.md#français)
 
 ## English
 
@@ -26,7 +26,7 @@ Lecteur Word opens Word 97–2003 DOC and DOCX files in read-only mode on Linux 
 
 Version **2.0.0-rc.1** is a Linux x86-64 prerelease. The downloads include AppImage, DEB, RPM and separate graphical and CLI TAR.GZ archives. Pagination depends on the file profile and available fonts. Preflight reports adaptations and refusals, including cases involving WMF without usable bounds, unsupported floating OfficeArt and unresolved legacy glyphs. EPUB and Markdown reflow to suit the reading medium. Exact Windows and Linux parity remains unverified. Some labels may fall back to source text when a translation is unavailable.
 
-[Download](https://github.com/LeSireDeGrave/Lecteur-Word/releases/tag/v2.0.0-rc.1) · [User guide](docs/user-guide.en.md) · [Extensions](https://github.com/LeSireDeGrave/Lecteur-Word-Extensions) · [Security and privacy](SECURITY.md)
+[Download](https://github.com/LeSireDeGrave/Lecteur-Word/releases/tag/v2.0.0-rc.1) · [User guide](docs/user-guide.en.md) · [Extensions](https://github.com/LeSireDeGrave/Lecteur-Word-Extensions) · [Security and privacy](SECURITY.md) · [AI disclosure](AI-DISCLOSURE.md#english)
 
 ## Lire et convertir vos documents
 
